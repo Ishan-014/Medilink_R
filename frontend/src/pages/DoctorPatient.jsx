@@ -180,14 +180,24 @@ import {
   
           <div className="patient-header-actions">
   
-            <button className="secondary-button">
-              <Stethoscope size={17} />
-              Clinical Record
-            </button>
-  
-            <button className="primary-button">
+            <button
+              className="secondary-button"
+              onClick={() => window.print()}
+            >
               <Printer size={17} />
               Print Summary
+            </button>
+  
+            <button
+              className="primary-button"
+              onClick={() =>
+                navigate(
+                  `/care-team?patient=${patient.patient_id}`
+                )
+              }
+            >
+              <Stethoscope size={17} />
+              Care Team Review
             </button>
   
           </div>

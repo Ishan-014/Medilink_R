@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -17,7 +17,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 
-const API = "http://127.0.0.1:8000";
+import { API } from "../lib/api";
 
 function Login() {
   const navigate = useNavigate();
@@ -342,6 +342,11 @@ function Login() {
         user.email
       );
 
+      localStorage.setItem(
+        "full_name",
+        user.full_name
+      );
+
       stopCamera();
 
       // --------------------------------------------------------
@@ -364,6 +369,44 @@ function Login() {
         err.message ||
           "Authentication failed."
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ------------------------------------------------------------
+  // DEMO SIGN-IN — only when the server switched it on
+  // ------------------------------------------------------------
+
+  const [demoLogin, setDemoLogin] = useState(false);
+
+  useEffect(() => {
+    fetch(`${API}/login/options`)
+      .then((r) => r.json())
+      .then((d) => setDemoLogin(Boolean(d.demo_login)))
+      .catch(() => {});
+  }, []);
+
+  const signInDemo = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetch(`${API}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.detail || "Sign-in failed.");
+      }
+      localStorage.setItem("access_token", data.access_token);
+      ["role", "user_id", "email", "full_name"].forEach((key) =>
+        localStorage.setItem(key, data.user[key])
+      );
+      navigate(`/${data.user.role}`);
+    } catch (err) {
+      setError(err.message);
     } finally {
       setLoading(false);
     }
@@ -562,6 +605,17 @@ function Login() {
                   ? "Verifying..."
                   : "Continue"}
               </button>
+
+              {demoLogin && (
+                <button
+                  type="button"
+                  className="demo-login"
+                  disabled={loading || !email || !password}
+                  onClick={signInDemo}
+                >
+                  Demo sign-in (skips ID card and face)
+                </button>
+              )}
 
             </form>
 

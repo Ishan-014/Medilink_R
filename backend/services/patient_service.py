@@ -1,22 +1,7 @@
-import os
 from typing import Any, Dict, List, Optional
 
-import psycopg2
-from dotenv import load_dotenv
-from openai import OpenAI
 
-load_dotenv()
-
-
-def get_db_connection():
-    """Create a PostgreSQL connection using the project's existing env config."""
-    return psycopg2.connect(
-        dbname=os.getenv("MEDILINK_DB_NAME", "medilink"),
-        host=os.getenv("MEDILINK_DB_HOST", "localhost"),
-        port=os.getenv("MEDILINK_DB_PORT", "5432"),
-        user=os.getenv("MEDILINK_DB_USER", "postgres"),
-        password=os.getenv("MEDILINK_DB_PASSWORD"),
-    )
+from backend.db import connect, fetch_all
 
 
 def _row_to_dict(cursor, row):
@@ -32,7 +17,7 @@ def search_patients(query: str) -> List[Dict[str, Any]]:
         return []
 
     search = f"%{query.strip()}%"
-    with get_db_connection() as conn:
+    with connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 """
@@ -61,7 +46,7 @@ def get_patient(patient_id: str) -> Optional[Dict[str, Any]]:
     if not value:
         return None
 
-    with get_db_connection() as conn:
+    with connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 """
@@ -169,13 +154,12 @@ def get_patient_lab_summary(patient_id: str) -> Optional[Dict[str, Any]]:
 
 
 def generate_clinical_brief(patient_id: str, focus: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Generate a clinically-safe brief from structured EHR fields using the configured OpenAI model."""
+    """Generate a clinically-safe brief from structured EHR fields using the configured AI model."""
     patient = get_patient(patient_id)
     if not patient:
         return None
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    model = os.getenv("OPENAI_MODEL", "gpt-5-mini")
+    from backend.agents import ai      # only needed here
 
     patient_context = {
         "patient_id": patient.get("id"),
@@ -192,12 +176,12 @@ def generate_clinical_brief(patient_id: str, focus: Optional[str] = None) -> Opt
         "appointment_status": patient.get("appointment_status"),
     }
 
-    if not api_key:
+    if not ai.available():
         return {
             "patient_id": patient.get("id"),
             "name": patient.get("name"),
             "brief": (
-                "Clinical brief unavailable because the OpenAI key is not configured. "
+                "Clinical brief unavailable because the AI key is not configured. "
                 "Use the structured patient record fields for safe manual review."
             ),
             "source": "EHR fallback",
@@ -205,11 +189,9 @@ def generate_clinical_brief(patient_id: str, focus: Optional[str] = None) -> Opt
             "context": patient_context,
         }
 
-    client = OpenAI(api_key=api_key)
     focus_text = focus.strip() if focus and str(focus).strip() else "general overview"
 
-    response = client.responses.create(
-        model=model,
+    response = ai.ask(
         input=[
             {
                 "role": "system",
@@ -228,7 +210,6 @@ def generate_clinical_brief(patient_id: str, focus: Optional[str] = None) -> Opt
                 ),
             },
         ],
-        temperature=0.2,
     )
 
     answer = getattr(response, "output_text", None) or str(response)
@@ -236,10 +217,46 @@ def generate_clinical_brief(patient_id: str, focus: Optional[str] = None) -> Opt
         "patient_id": patient.get("id"),
         "name": patient.get("name"),
         "brief": answer,
-        "source": "OpenAI clinical summary",
+        "source": "AI clinical summary",
         "focus": focus_text,
         "context": patient_context,
     }
+
+
+ADMIN_FIELDS = (
+    "id", "name", "date_of_birth", "gender", "phone", "email", "address", "emergency_contact", "insurance_provider",
+    "policy_number", "department", "assigned_doctor", "last_visit", "next_appointment", "appointment_status",
+)
+
+
+def administrative_view(patient: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Only the fields a receptionist may see. An allow-list, so new clinical columns stay hidden."""
+    return {k: patient[k] for k in ADMIN_FIELDS if k in patient} if patient else None
+
+
+def search_directory(query: str) -> List[Dict[str, Any]]:
+    """Find patients by ID, name, phone or email. Administrative fields only."""
+    if not query or not str(query).strip():
+        return []
+    search = f"%{query.strip()}%"
+    rows = fetch_all(
+        "SELECT * FROM patients WHERE id ILIKE %s OR name ILIKE %s OR phone ILIKE %s OR email ILIKE %s "
+        "ORDER BY id LIMIT 20", (search,) * 4)
+    return [administrative_view(r) for r in rows]
+
+
+def add_clinical_note(patient_id: str, note: str, author: str) -> Optional[Dict[str, Any]]:
+    if not get_patient(patient_id):
+        return None
+    with connect() as conn, conn.cursor() as cursor:
+        cursor.execute("INSERT INTO clinical_notes (patient_id, note, author) VALUES (%s, %s, %s) RETURNING id",
+                       (patient_id, note, author))
+        return {"patient_id": patient_id, "note_id": cursor.fetchone()[0], "note": note}
+
+
+def list_clinical_notes(patient_id: str) -> List[Dict[str, Any]]:
+    return fetch_all("SELECT id, note, author, created_at::text FROM clinical_notes WHERE patient_id = %s "
+                     "ORDER BY id DESC LIMIT 20", (patient_id,))
 
 
 def _update_patient_field(patient_id: str, field_name: str, value: Any) -> Optional[Dict[str, Any]]:
@@ -254,7 +271,7 @@ def _update_patient_field(patient_id: str, field_name: str, value: Any) -> Optio
     if value is None:
         value = ""
 
-    with get_db_connection() as conn:
+    with connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -269,7 +286,6 @@ def _update_patient_field(patient_id: str, field_name: str, value: Any) -> Optio
             if row is None:
                 return None
             updated = _row_to_dict(cursor, row)
-            conn.commit()
 
             return {
                 "patient_id": updated.get("id"),

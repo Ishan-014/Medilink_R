@@ -1,8 +1,12 @@
 import {
     Search,
-    Bell,
-    Clock3
+    Bell
   } from "lucide-react";
+
+  import { useEffect, useState } from "react";
+  import { useNavigate } from "react-router-dom";
+  import { get } from "../lib/api";
+  import AgentSwitch from "./AgentSwitch";
   
   
   function Topbar() {
@@ -12,6 +16,17 @@ import {
   
     const role =
       localStorage.getItem("role");
+
+    const navigate = useNavigate();
+    const [open, setOpen] = useState(0);
+
+    useEffect(() => {
+      if (role !== "doctor") return undefined;
+      const load = () => get("/alerts/count").then((a) => setOpen(a.open)).catch(() => {});
+      load();
+      const timer = setInterval(load, 4000);
+      return () => clearInterval(timer);
+    }, [role]);
   
   
     const initials = fullName
@@ -42,13 +57,16 @@ import {
             <Search size={18} />
           </button>
   
-          <button className="icon-button">
+          <button
+            className="icon-button bell"
+            title={open > 0 ? `${open} open ward alerts` : "No open ward alerts"}
+            onClick={() => role === "doctor" && navigate("/ward")}
+          >
             <Bell size={18} />
+            {open > 0 && <b>{open}</b>}
           </button>
   
-          <button className="icon-button">
-            <Clock3 size={18} />
-          </button>
+          <AgentSwitch />
   
   
           <div className="topbar-divider"></div>

@@ -24,6 +24,7 @@ import {
 import AppShell from "../components/AppShell";
 import StatCard from "../components/StatCard";
 import StatusBadge from "../components/StatusBadge";
+import { get } from "../lib/api";
 
 
 function DoctorDashboard() {
@@ -34,6 +35,7 @@ function DoctorDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
+  const [overview, setOverview] = useState(null);
 
   const rowsPerPage = 6;
 
@@ -111,6 +113,7 @@ function DoctorDashboard() {
     }
 
     fetchPatients();
+    get("/overview").then(setOverview).catch(() => {});
   }, []);
 
 
@@ -195,10 +198,10 @@ function DoctorDashboard() {
 
           <button
             className="primary-button"
-            onClick={() => navigate("/ai")}
+            onClick={() => navigate("/care-team")}
           >
             <Plus size={18} />
-            New AI Session
+            Start Care Team Review
           </button>
 
         </div>
@@ -222,29 +225,29 @@ function DoctorDashboard() {
 
 
         <StatCard
-          label="APPOINTMENTS TODAY"
-          value="12 Slots"
-          subtitle="4 completed • 8 upcoming"
+          label="UPCOMING APPOINTMENTS"
+          value={overview ? `${overview.booked} Booked` : "…"}
+          subtitle={overview ? `${overview.free_slots} free slots` : ""}
           icon={<CalendarCheck size={21} />}
-          footer="Demo scheduling snapshot"
+          footer="From the scheduling system"
         />
 
 
         <StatCard
-          label="RECENT CLINICAL RECORDS"
-          value={`${patients.length} Patient Records`}
-          subtitle="Clinical data available"
+          label="WAITING FOR YOUR DECISION"
+          value={overview ? `${overview.waiting} Proposals` : "…"}
+          subtitle={overview ? `${overview.reviews} care team reviews done` : ""}
           icon={<FileClock size={21} />}
-          footer="RBAC protected"
+          footer="Agents propose, you decide"
         />
 
 
         <StatCard
-          label="DEPARTMENT & UNIT"
-          value="General Medicine"
-          subtitle="MediLink Clinical Workspace"
+          label="MCP SERVERS"
+          value={overview ? `${overview.servers_online} of ${overview.servers} online` : "…"}
+          subtitle={overview?.mode === "offline" ? "Offline planner (no AI key)" : "AI model connected"}
           icon={<Building2 size={21} />}
-          footer="PostgreSQL connected"
+          footer="Each hospital system has its own"
         />
 
       </section>

@@ -22,8 +22,6 @@ handles model loading/caching internally, so we don't need to manage raw
 
 import os
 import json
-from deepface import DeepFace
-
 from .models import StageToken, LoginStage, LoginResult
 from .credentials import verify_stage_token
 
@@ -51,6 +49,8 @@ def _reference_photo_path(employee_id: str) -> str:
 def enroll_face(employee_id: str, reference_image_path: str) -> None:
     """Copies/validates a clear, front-facing reference photo for this
     employee. Raises if no face is detected in the provided image."""
+    from deepface import DeepFace      # loaded late: it is large, and only this step needs it
+
     # This call forces face detection to run once, failing fast if the
     # photo doesn't actually contain a usable face.
     DeepFace.extract_faces(img_path=reference_image_path, detector_backend=DETECTOR_BACKEND)
@@ -77,6 +77,12 @@ def verify_face(stage3_token: str, captured_image_path: str) -> LoginResult:
     if not os.path.exists(reference_path):
         return LoginResult(success=False, stage=LoginStage.STAGE3_FACIAL,
                             message="No enrolled face on file for this employee.")
+
+    try:
+        from deepface import DeepFace
+    except ImportError:
+        return LoginResult(success=False, stage=LoginStage.STAGE3_FACIAL,
+                            message="Face check is not installed here (requirements-face.txt).")
 
     try:
         result = DeepFace.verify(

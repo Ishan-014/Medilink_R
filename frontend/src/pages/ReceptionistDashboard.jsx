@@ -21,6 +21,7 @@ import {
   import AppShell from "../components/AppShell";
   import StatCard from "../components/StatCard";
   import StatusBadge from "../components/StatusBadge";
+  import { get } from "../lib/api";
   
   
   function ReceptionistDashboard() {
@@ -39,6 +40,9 @@ import {
   
     const [error, setError] =
       useState("");
+  
+    const [overview, setOverview] =
+      useState(null);
   
     const [page, setPage] =
       useState(1);
@@ -118,6 +122,7 @@ import {
       }
   
       fetchPatients();
+      get("/overview").then(setOverview).catch(() => {});
     }, []);
   
   
@@ -197,35 +202,35 @@ import {
         <section className="stats-grid">
   
           <StatCard
-            label="TODAY'S INTAKE"
-            value="32"
-            subtitle="18 completed • 14 queued"
-            icon={<ClipboardCheck size={21} />}
-            footer="Synthetic scheduling"
-          />
-  
-          <StatCard
-            label="SCHEDULED APPOINTMENTS"
-            value="45"
-            subtitle="Across demo departments"
-            icon={<CalendarDays size={21} />}
+            label="PATIENTS"
+            value={overview?.patients ?? "…"}
+            subtitle="In the registry"
+            icon={<UserPlus size={21} />}
             footer="Administrative view"
           />
   
           <StatCard
-            label="NEW REGISTRATIONS"
-            value="8"
-            subtitle="Insurance profiles verified"
-            icon={<UserPlus size={21} />}
-            footer="Demo snapshot"
+            label="UPCOMING APPOINTMENTS"
+            value={overview?.booked ?? "…"}
+            subtitle="Booked visits"
+            icon={<CalendarDays size={21} />}
+            footer="From the scheduling system"
           />
   
           <StatCard
-            label="WAITING ROOM"
-            value="4"
-            subtitle="Average wait: 11 mins"
+            label="FREE SLOTS"
+            value={overview?.free_slots ?? "…"}
+            subtitle="In the coming days"
             icon={<Armchair size={21} />}
-            footer="Status: Smooth"
+            footer="From the scheduling system"
+          />
+  
+          <StatCard
+            label="BOOKINGS TO APPROVE"
+            value={overview?.waiting ?? "…"}
+            subtitle="Proposed by the agents"
+            icon={<ClipboardCheck size={21} />}
+            footer="Open Approvals to decide"
           />
   
         </section>

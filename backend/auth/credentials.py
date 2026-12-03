@@ -7,6 +7,7 @@ passed this layer -- it must be presented to layer 2 (ID card) next.
 """
 
 import os
+import secrets
 import uuid
 import jwt
 from datetime import datetime, timedelta, timezone
@@ -14,8 +15,11 @@ from pwdlib import PasswordHash
 from .models import Employee, StageToken, LoginStage, LoginResult
 
 password_hash = PasswordHash.recommended()
-# In production load this from a secrets manager / env var, never hardcode.
-JWT_SECRET = os.environ.get("MEDILINK_JWT_SECRET", "dev-secret-change-me")
+# Anyone can read these in the code, so a login signed with one proves nothing.
+KNOWN_SECRETS = ("dev-secret-change-me", "change-this-to-a-random-secret")
+JWT_SECRET = os.environ.get("MEDILINK_JWT_SECRET", "").strip()
+if not JWT_SECRET or JWT_SECRET in KNOWN_SECRETS:
+    JWT_SECRET = secrets.token_hex(32)       # new at every start: people sign in again
 JWT_ALGORITHM = "HS256"
 STAGE_TOKEN_TTL_MINUTES = 5   # each stage token is short-lived on purpose
 

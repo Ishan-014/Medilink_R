@@ -13,6 +13,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
+import ChatCard from "./ChatCard";
+
 function Chatbot({
   patientId = null,
   compact = false,
@@ -31,6 +33,7 @@ function Chatbot({
     },
   ]);
   const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadedFile, setUploadedFile] = useState(null);
 
@@ -49,14 +52,6 @@ function Chatbot({
     }
 
     const token = localStorage.getItem("access_token");
-    let backendMessage = originalMessage;
-
-    const mentionsPatient = /\bMED\d{5}\b/i.test(backendMessage);
-    const documentQuestion = /document|uploaded|file|pdf|txt/i.test(backendMessage);
-
-    if (patientId && !mentionsPatient && !documentQuestion) {
-      backendMessage = `${backendMessage} for ${patientId}`;
-    }
 
     setMessages((previous) => [
       ...previous,
@@ -76,7 +71,16 @@ function Chatbot({
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({\n          message: backendMessage,\n          history: messages\n            .filter((item) => item.sender === "user" || item.sender === "bot")\n            .map((item) => ({\n              role: item.sender === "user" ? "user" : "assistant",\n              content: item.text,\n            })),\n        }),
+        body: JSON.stringify({
+          message: originalMessage,
+          patient_id: patientId, // counts only if the message names nobody else
+          history: messages
+            .filter((item) => item.sender === "user" || item.sender === "bot")
+            .map((item) => ({
+              role: item.sender === "user" ? "user" : "assistant",
+              content: item.text,
+            })),
+        }),
       });
 
       const data = await response.json();
@@ -96,9 +100,13 @@ function Chatbot({
         ...previous,
         {
           sender: "bot",
-          text: data.response || data.reply || "No response received.",
+          text: data.response || "No response received.",
+          steps: data.steps || [],
+          sources: data.sources || [],
+          cards: data.cards || [],
         },
       ]);
+      setMode(data.mode);
     } catch (error) {
       setMessages((previous) => [
         ...previous,
@@ -183,15 +191,22 @@ function Chatbot({
   const suggestions =
     role === "doctor"
       ? [
-          patientId ? `What is the diagnosis of ${patientId}?` : "What is the diagnosis of PAT-001?",
+          "Who is getting worse?",
+          "Start a review for Meera",
+          "Is ibuprofen safe for Meera?",
+          "What is waiting for my approval?",
+          "Make the handover",
           patientId ? `What allergies does ${patientId} have?` : "What medication is PAT-001 taking?",
-          "Summarize the uploaded document",
         ]
       : [
           patientId ? `When is ${patientId}'s next appointment?` : "When is PAT-001's next appointment?",
-          patientId ? `What insurance does ${patientId} have?` : "What insurance does PAT-001 have?",
-          "Summarize the uploaded document",
+          "Show free slots",
+          "Book a visit for Rohan",
+          "How much does Rohan owe?",
+          "What is waiting for my approval?",
         ];
+
+  if (uploadedFile) suggestions.push("Summarize the uploaded document");
 
   return (
     <div className={compact ? "medilink-chat compact" : "medilink-chat"}>
@@ -208,7 +223,9 @@ function Chatbot({
           </div>
         </div>
 
-        <div className="chat-status-indicator">MediLink AI • OpenAI • MCP Connected</div>
+        <div className="chat-status-indicator">
+          {mode === "stopped" ? "Agents stopped" : mode === "offline" ? "Offline mode • MCP" : mode === "ai" ? "AI model • MCP" : "MCP"}
+        </div>
 
         <button className="icon-button" onClick={() => setMessages([])} title="Clear chat">
           <Trash2 size={17} />
@@ -218,7 +235,7 @@ function Chatbot({
       {patientId && (
         <div className="context-lock">
           <ShieldCheck size={14} />
-          Context locked to
+          Patient on the screen:
           <strong>{patientId}</strong>
         </div>
       )}
@@ -287,7 +304,33 @@ function Chatbot({
                 </div>
               )}
 
-              <div className="bubble">{item.text}</div>
+              <div className="bubble">
+                {item.text}
+                {item.sources?.length > 0 && (
+                  <div className="chat-sources">
+                    {item.sources.map((source, n) => (
+                      <details key={n}>
+                        <summary>{source.filename}, page {source.page}</summary>
+                        <q>{source.quote}</q>
+                      </details>
+                    ))}
+                  </div>
+                )}
+                {item.cards?.length > 0 && (
+                  <div className="chat-cards">
+                    {item.cards.map((card, n) => <ChatCard key={n} card={card} />)}
+                  </div>
+                )}
+                {item.steps?.length > 0 && (
+                  <div className="tool-trace">
+                    {item.steps.map((step, n) => (
+                      <span key={n} className={step.ok ? "" : "bad"} title={step.error || `${step.ms} ms`}>
+                        {step.server}.{step.tool}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
@@ -298,7 +341,7 @@ function Chatbot({
               <BrainCircuit size={14} />
             </div>
             <div className="bubble">
-              {uploading ? "Processing document..." : "Checking MediLink records..."}
+              {uploading ? "Processing document..." : "Working on it..."}
             </div>
           </div>
         )}
@@ -323,8 +366,8 @@ function Chatbot({
           value={message}
           placeholder={
             role === "doctor"
-              ? "Ask MediLink about patient records or an uploaded document..."
-              : "Ask MediLink about appointments, insurance or an uploaded document..."
+              ? "Ask, or say what to do: \"Start a review for Meera\""
+              : "Ask, or say what to do: \"Book a visit for Rohan\""
           }
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {

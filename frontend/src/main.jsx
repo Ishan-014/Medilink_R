@@ -9,6 +9,7 @@ import {
 import App from "./App.jsx";
 
 import "./index.css";
+import "./care.css";
 
 
 createRoot(

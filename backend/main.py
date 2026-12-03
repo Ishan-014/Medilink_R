@@ -9,41 +9,63 @@ from fastapi import (
     File
 )
 
-from fastapi.security import (
-    HTTPBearer,
-    HTTPAuthorizationCredentials
-)
-
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
+from contextlib import asynccontextmanager
 
-import psycopg2
 import jwt
 import os
-import re
 
 from pwdlib import PasswordHash
-from pypdf import PdfReader
 
 from backend.auth.router import router as auth_router
 from backend.auth.credentials import JWT_SECRET, JWT_ALGORITHM
-from backend.agents.graph import run_conversation
+from backend.auth.session import doctor_only, get_current_user, receptionist_only
+from backend.agents.chat import run_conversation
+from backend.control import Stopped
+from backend.db import connect
+from backend.mcp.gateway import GATEWAY
+from backend.routers.care import interrupt_old_runs, router as care_router
+from backend.agents import sentinel
+from backend.routers.phase2 import router as phase2_router
+from backend.services import document_service
+from backend.services.patient_service import administrative_view
+
 # ==========================================================
 # FASTAPI APPLICATION
 # ==========================================================
 
+@asynccontextmanager
+async def lifespan(_app):
+    GATEWAY.start()          # starts the MCP servers
+    interrupt_old_runs()     # a restart ends reviews that were still running
+    sentinel.start()
+    yield
+    sentinel.stop()
+    GATEWAY.stop()
+
+
 app = FastAPI(
     title="MediLink Backend",
-    version="1.0"
+    version="2.0",
+    lifespan=lifespan
 )
 
 # Three-layer staff authentication: credentials → ID card → face.
 app.include_router(auth_router)
+app.include_router(care_router)
+app.include_router(phase2_router)
+
+
+@app.exception_handler(Stopped)
+def agents_are_stopped(_request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
 # ==========================================================
@@ -80,33 +102,16 @@ ALGORITHM = "HS256"
 
 TOKEN_EXPIRE_MINUTES = 60
 
-security = HTTPBearer()
 
-
-# ==========================================================
-# TEMPORARY DOCUMENT STORAGE
-#
-# For prototype only.
-# Documents disappear if backend restarts.
-# ==========================================================
-
-uploaded_documents = {}
 
 MAX_FILE_SIZE = 5 * 1024 * 1024
 
 
-# ==========================================================
-# DATABASE CONNECTION
-# ==========================================================
-
-def get_db_connection():
-    return psycopg2.connect(
-        dbname=os.getenv("MEDILINK_DB_NAME", "medilink"),
-        host=os.getenv("MEDILINK_DB_HOST", "localhost"),
-        port=os.getenv("MEDILINK_DB_PORT", "5432"),
-        user=os.getenv("MEDILINK_DB_USER", "postgres"),
-        password=os.getenv("MEDILINK_DB_PASSWORD"),
-    )
+def query(sql, params=()):
+    """Run a query and return (column names, rows)."""
+    with connect() as conn, conn.cursor() as cursor:
+        cursor.execute(sql, params)
+        return [d[0] for d in cursor.description], cursor.fetchall()
 
 
 def normalize_patient_record(patient):
@@ -148,8 +153,9 @@ class LoginRequest(BaseModel):
 
 class ChatRequest(BaseModel):
 
-    message: str
+    message: str = Field(max_length=20000)
     history: List[dict] = []
+    patient_id: Optional[str] = Field(default=None, max_length=40)      # the patient on the screen
 
 
 # ==========================================================
@@ -188,81 +194,6 @@ def create_access_token(
 
 
 # ==========================================================
-# READ CURRENT USER FROM JWT
-# ==========================================================
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security)
-):
-    token = credentials.credentials
-
-    try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET,
-            algorithms=[JWT_ALGORITHM]
-        )
-
-        return {
-            "user_id": payload["user_id"],
-            "employee_id": payload.get("employee_id", payload["user_id"]),
-            "email": payload["email"],
-            "role": payload["role"],
-            "auth_level": payload.get("auth_level", 1),
-        }
-
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=401,
-            detail="Token expired"
-        )
-
-    except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid token"
-        )
-
-
-# ==========================================================
-# RBAC HELPERS
-# ==========================================================
-
-def doctor_only(
-    current_user=Depends(get_current_user)
-):
-
-    if (
-        current_user["role"]
-        != "doctor"
-    ):
-
-        raise HTTPException(
-            status_code=403,
-            detail="Doctor access required"
-        )
-
-    return current_user
-
-
-def receptionist_only(
-    current_user=Depends(get_current_user)
-):
-
-    if (
-        current_user["role"]
-        != "receptionist"
-    ):
-
-        raise HTTPException(
-            status_code=403,
-            detail="Receptionist access required"
-        )
-
-    return current_user
-
-
-# ==========================================================
 # HOME
 # ==========================================================
 
@@ -276,114 +207,43 @@ def home():
 
 
 # ==========================================================
-# LOGIN
+# LOGIN (password only)
+#
+# The real login has three steps (backend/auth/router.py). This
+# shortcut skips the ID card and the face check, so it works only
+# when MEDILINK_DEMO_LOGIN=1 is set on the server.
 # ==========================================================
 
+def demo_login_allowed():
+    return os.getenv("MEDILINK_DEMO_LOGIN") == "1"
+
+
+@app.get("/login/options")
+def login_options():
+    return {"demo_login": demo_login_allowed()}
+
+
 @app.post("/login")
-def login(
-    data: LoginRequest
-):
+def login(data: LoginRequest):
+    if not demo_login_allowed():
+        raise HTTPException(status_code=403, detail="Password-only login is turned off.")
 
-    conn = get_db_connection()
-
-    cursor = conn.cursor()
-
-    cursor.execute(
-        """
-        SELECT
-            user_id,
-            full_name,
-            email,
-            password_hash,
-            role,
-            is_active
-
-        FROM users
-
-        WHERE email = %s
-        """,
-
-        (data.email,)
+    _, rows = query(
+        "SELECT user_id, full_name, email, password_hash, role, is_active FROM users WHERE email = %s",
+        (data.email.strip(),),
     )
+    if not rows or not password_hash.verify(data.password, rows[0][3]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    user = cursor.fetchone()
-
-    cursor.close()
-    conn.close()
-
-
-    if user is None:
-
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid email or password"
-        )
-
-
-    user_id = user[0]
-
-    full_name = user[1]
-
-    email = user[2]
-
-    stored_password_hash = user[3]
-
-    role = user[4]
-
-    is_active = user[5]
-
-
+    user_id, full_name, email, _, role, is_active = rows[0]
     if not is_active:
-
-        raise HTTPException(
-            status_code=403,
-            detail="User account disabled"
-        )
-
-
-    if not password_hash.verify(
-        data.password,
-        stored_password_hash
-    ):
-
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid email or password"
-        )
-
-
-    access_token = create_access_token(
-        user_id,
-        email,
-        role
-    )
-
+        raise HTTPException(status_code=403, detail="User account disabled")
 
     return {
-
-        "message":
-            "Login successful",
-
-        "access_token":
-            access_token,
-
-        "token_type":
-            "bearer",
-
-        "user": {
-
-            "user_id":
-                user_id,
-
-            "full_name":
-                full_name,
-
-            "email":
-                email,
-
-            "role":
-                role
-        }
+        "message": "Login successful",
+        "access_token": create_access_token(str(user_id), email, role),
+        "token_type": "bearer",
+        "user": {"user_id": str(user_id), "full_name": full_name, "email": email, "role": role},
     }
 
 
@@ -392,476 +252,65 @@ def login(
 # ==========================================================
 
 @app.get("/me")
-def get_me(
-    current_user=Depends(get_current_user)
-):
-
-    return current_user
+def get_me(current_user=Depends(get_current_user)):
+    _, rows = query("SELECT full_name FROM users WHERE user_id::text = %s", (current_user["user_id"],))
+    return current_user | {"full_name": rows[0][0] if rows else current_user["email"]}
 
 
 # ==========================================================
-# DOCTOR PATIENT LIST + SEARCH
+# PATIENTS
 # ==========================================================
+
+def patient_rows(sql, params=()):
+    columns, rows = query(sql, params)
+    return [normalize_patient_record(dict(zip(columns, row))) for row in rows]
+
 
 @app.get("/doctor/patients")
-def doctor_patients(
-    q: Optional[str] = None,
-    current_user=Depends(doctor_only)
-):
-    conn = get_db_connection()
-    cursor = conn.cursor()
+def doctor_patients(q: Optional[str] = None, current_user=Depends(doctor_only)):
+    search = f"%{(q or '').strip()}%"
+    patients = patient_rows(
+        """
+        SELECT * FROM patients
+        WHERE id ILIKE %s OR name ILIKE %s OR phone ILIKE %s OR email ILIKE %s OR conditions ILIKE %s
+        ORDER BY id LIMIT 100
+        """,
+        (search,) * 5,
+    )
+    return {"logged_in_as": current_user["role"], "patients": patients}
 
-    if q:
-        search = f"%{q}%"
-
-        cursor.execute(
-            """
-            SELECT *
-            FROM patients
-            WHERE id ILIKE %s
-               OR name ILIKE %s
-               OR phone ILIKE %s
-               OR email ILIKE %s
-               OR blood_group ILIKE %s
-            ORDER BY id
-            LIMIT 100
-            """,
-            (
-                search,
-                search,
-                search,
-                search,
-                search
-            )
-        )
-
-    else:
-        cursor.execute(
-            """
-            SELECT *
-            FROM patients
-            ORDER BY id
-            LIMIT 100
-            """
-        )
-
-    rows = cursor.fetchall()
-
-    columns = [
-        description[0]
-        for description in cursor.description
-    ]
-
-    patients = [
-        normalize_patient_record(dict(zip(columns, row)))
-        for row in rows
-    ]
-
-    cursor.close()
-    conn.close()
-
-    return {
-        "logged_in_as": current_user["role"],
-        "patients": patients
-    }
-
-
-# ==========================================================
-# RECEPTIONIST PATIENT LIST + SEARCH
-# ==========================================================
 
 @app.get("/receptionist/patients")
-def receptionist_patients(
-    q: Optional[str] = None,
-    current_user=Depends(receptionist_only)
-):
-
-    conn = get_db_connection()
-
-    cursor = conn.cursor()
-
-
-    if q:
-
-        search = f"%{q}%"
-
-        cursor.execute(
-            """
-            SELECT *
-
-            FROM receptionist_patient_view
-
-            WHERE patient_id ILIKE %s
-               OR first_name ILIKE %s
-               OR last_name ILIKE %s
-               OR assigned_doctor ILIKE %s
-               OR department ILIKE %s
-
-            ORDER BY patient_id
-
-            LIMIT 100
-            """,
-
-            (
-                search,
-                search,
-                search,
-                search,
-                search
-            )
-        )
-
-    else:
-
-        cursor.execute(
-            """
-            SELECT *
-
-            FROM receptionist_patient_view
-
-            ORDER BY patient_id
-
-            LIMIT 100
-            """
-        )
-
-
-    rows = cursor.fetchall()
-
-    columns = [
-        description[0]
-        for description
-        in cursor.description
-    ]
-
-
-    patients = [
-        normalize_patient_record(dict(zip(columns, row)))
-        for row in rows
-    ]
-
-    cursor.close()
-    conn.close()
-
-
-    return {
-
-        "logged_in_as":
-            current_user["role"],
-
-        "patients":
-            patients
-    }
-
-
-# ==========================================================
-# DOCTOR INDIVIDUAL PATIENT
-# ==========================================================
-
-@app.get(
-    "/doctor/patient/{patient_id}"
-)
-def doctor_patient_detail(
-    patient_id: str,
-    current_user=Depends(doctor_only)
-):
-
-    conn = get_db_connection()
-
-    cursor = conn.cursor()
-
-
-    cursor.execute(
+def receptionist_patients(q: Optional[str] = None, current_user=Depends(receptionist_only)):
+    search = f"%{(q or '').strip()}%"
+    patients = patient_rows(
         """
-        SELECT *
-        FROM patients
-        WHERE id = %s
-        LIMIT 1
+        SELECT * FROM receptionist_patient_view
+        WHERE patient_id ILIKE %s OR first_name ILIKE %s OR last_name ILIKE %s
+           OR COALESCE(assigned_doctor, '') ILIKE %s OR COALESCE(department, '') ILIKE %s
+        ORDER BY patient_id LIMIT 100
         """,
-        (patient_id,)
+        (search,) * 5,
     )
+    return {"logged_in_as": current_user["role"], "patients": patients}
 
-    row = cursor.fetchone()
 
-    if row is None:
-        cursor.close()
-        conn.close()
-        raise HTTPException(
-            status_code=404,
-            detail="Patient not found"
-        )
+def one_patient(patient_id):
+    found = patient_rows("SELECT * FROM patients WHERE id = %s LIMIT 1", (patient_id,))
+    if not found:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    return found[0]
 
-    columns = [
-        description[0]
-        for description in cursor.description
-    ]
 
-    patient = normalize_patient_record(dict(zip(columns, row)))
+@app.get("/doctor/patient/{patient_id}")
+def doctor_patient_detail(patient_id: str, current_user=Depends(doctor_only)):
+    return one_patient(patient_id)
 
-    cursor.close()
-    conn.close()
 
-    return patient
-
-
-# ==========================================================
-# RECEPTIONIST INDIVIDUAL PATIENT
-# ==========================================================
-
-@app.get(
-    "/receptionist/patient/{patient_id}"
-)
-def receptionist_patient_detail(
-    patient_id: str,
-    current_user=Depends(receptionist_only)
-):
-
-    conn = get_db_connection()
-
-    cursor = conn.cursor()
-
-
-    cursor.execute(
-        """
-        SELECT *
-        FROM patients
-        WHERE id = %s
-        LIMIT 1
-        """,
-        (patient_id,)
-    )
-
-    row = cursor.fetchone()
-
-    if row is None:
-        cursor.close()
-        conn.close()
-        raise HTTPException(
-            status_code=404,
-            detail="Patient not found"
-        )
-
-    columns = [
-        description[0]
-        for description in cursor.description
-    ]
-
-    patient = normalize_patient_record(dict(zip(columns, row)))
-
-    cursor.close()
-    conn.close()
-
-    return patient
-
-
-# ==========================================================
-# DOCUMENT HELPER
-# Simple document summary
-# ==========================================================
-
-def simple_document_summary(
-    text,
-    max_sentences=5
-):
-
-    clean_text = " ".join(
-        text.split()
-    )
-
-
-    sentences = re.split(
-        r"(?<=[.!?])\s+",
-        clean_text
-    )
-
-
-    useful_sentences = [
-
-        sentence.strip()
-
-        for sentence
-        in sentences
-
-        if sentence.strip()
-    ]
-
-
-    summary = " ".join(
-        useful_sentences[
-            :max_sentences
-        ]
-    )
-
-
-    if not summary:
-
-        summary = clean_text[:1000]
-
-
-    return summary
-
-
-# ==========================================================
-# DOCUMENT HELPER
-# Find relevant document sentences
-# ==========================================================
-
-def find_relevant_document_text(
-    document_text,
-    question
-):
-
-    clean_text = " ".join(
-        document_text.split()
-    )
-
-
-    sentences = re.split(
-        r"(?<=[.!?])\s+",
-        clean_text
-    )
-
-
-    ignored_words = {
-        "what",
-        "when",
-        "where",
-        "which",
-        "this",
-        "that",
-        "does",
-        "document",
-        "uploaded",
-        "file",
-        "about",
-        "from",
-        "have",
-        "with",
-        "please",
-        "tell"
-    }
-
-
-    question_words = {
-
-        word.lower()
-
-        for word in re.findall(
-            r"[A-Za-z0-9]+",
-            question
-        )
-
-        if (
-            len(word) > 3
-            and word.lower()
-            not in ignored_words
-        )
-    }
-
-
-    scored_sentences = []
-
-
-    for sentence in sentences:
-
-        sentence_words = {
-
-            word.lower()
-
-            for word in re.findall(
-                r"[A-Za-z0-9]+",
-                sentence
-            )
-        }
-
-
-        score = len(
-            question_words.intersection(
-                sentence_words
-            )
-        )
-
-
-        if score > 0:
-
-            scored_sentences.append(
-                (
-                    score,
-                    sentence
-                )
-            )
-
-
-    scored_sentences.sort(
-        reverse=True,
-        key=lambda item: item[0]
-    )
-
-
-    relevant = [
-
-        sentence
-
-        for score, sentence
-        in scored_sentences[:5]
-
-    ]
-
-
-    if relevant:
-
-        return " ".join(
-            relevant
-        )
-
-
-    return (
-        "I could not find a clearly matching "
-        "section in the uploaded document."
-    )
-
-
-# ==========================================================
-# DOCUMENT HELPER
-# Detect clinical-looking document
-# ==========================================================
-
-def document_looks_clinical(
-    text
-):
-
-    clinical_keywords = [
-
-        "diagnosis",
-        "diagnosed",
-        "medication",
-        "medicine",
-        "prescription",
-        "allergy",
-        "allergies",
-        "laboratory",
-        "lab result",
-        "clinical",
-        "treatment",
-        "symptom",
-        "blood pressure",
-        "medical history",
-        "patient history"
-
-    ]
-
-
-    lower_text = text.lower()
-
-
-    return any(
-
-        keyword in lower_text
-
-        for keyword
-        in clinical_keywords
-
-    )
+@app.get("/receptionist/patient/{patient_id}")
+def receptionist_patient_detail(patient_id: str, current_user=Depends(receptionist_only)):
+    # Receptionists get administrative fields only, never clinical ones.
+    return normalize_patient_record(administrative_view(one_patient(patient_id)))
 
 
 # ==========================================================
@@ -889,8 +338,7 @@ def chatbot(
         )
 
     try:
-        response_text = run_conversation(message, history=data.history)
-        return {"response": response_text}
+        return run_conversation(message, history=data.history, user=current_user, patient_id=data.patient_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -908,213 +356,27 @@ def chatbot(
 # ==========================================================
 
 @app.post("/chat/upload")
-async def upload_chat_document(
-    file: UploadFile = File(...),
-    current_user=Depends(get_current_user)
-):
+async def upload_chat_document(file: UploadFile = File(...), current_user=Depends(get_current_user)):
+    filename = os.path.basename((file.filename or "uploaded_file").replace("\\", "/"))
+    if not filename.lower().endswith((".pdf", ".txt")):
+        raise HTTPException(status_code=400, detail="Only PDF and TXT files are currently supported.")
 
-    filename = (
-        file.filename
-        or "uploaded_file"
-    )
-
-
-    filename_lower = (
-        filename.lower()
-    )
-
-
-    # ------------------------------------------------------
-    # File type validation
-    # ------------------------------------------------------
-
-    if not (
-
-        filename_lower.endswith(
-            ".pdf"
-        )
-
-        or
-
-        filename_lower.endswith(
-            ".txt"
-        )
-
-    ):
-
-        raise HTTPException(
-            status_code=400,
-
-            detail=(
-                "Only PDF and TXT files "
-                "are currently supported."
-            )
-        )
-
-
-    # ------------------------------------------------------
-    # Read file
-    # ------------------------------------------------------
-
-    contents = await file.read()
-
-
-    # ------------------------------------------------------
-    # File size check
-    # ------------------------------------------------------
-
+    contents = await file.read(MAX_FILE_SIZE + 1)
     if len(contents) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail="File is too large. Maximum size is 5 MB.")
 
-        raise HTTPException(
-            status_code=413,
+    try:
+        pages = await run_in_threadpool(document_service.read_pages, filename, contents)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await run_in_threadpool(document_service.save, current_user["user_id"], filename, pages)
 
-            detail=(
-                "File is too large. "
-                "Maximum size is 5 MB."
-            )
-        )
-
-
-    extracted_text = ""
-
-
-    # ======================================================
-    # TXT EXTRACTION
-    # ==========================================================
-
-    if filename_lower.endswith(
-        ".txt"
-    ):
-
-        try:
-
-            extracted_text = (
-                contents.decode(
-                    "utf-8",
-                    errors="ignore"
-                )
-            )
-
-        except Exception:
-
-            raise HTTPException(
-                status_code=400,
-                detail="Unable to read TXT file."
-            )
-
-
-    # ======================================================
-    # PDF EXTRACTION
-    # ==========================================================
-
-    elif filename_lower.endswith(
-        ".pdf"
-    ):
-
-        try:
-
-            reader = PdfReader(
-                BytesIO(contents)
-            )
-
-
-            pages_text = []
-
-
-            for page in reader.pages:
-
-                page_text = (
-                    page.extract_text()
-                    or ""
-                )
-
-
-                pages_text.append(
-                    page_text
-                )
-
-
-            extracted_text = (
-                "\n".join(
-                    pages_text
-                )
-            )
-
-        except Exception:
-
-            raise HTTPException(
-                status_code=400,
-                detail="Unable to read PDF file."
-            )
-
-
-    # ------------------------------------------------------
-    # Clean extracted text
-    # ------------------------------------------------------
-
-    extracted_text = (
-        extracted_text.strip()
-    )
-
-
-    if not extracted_text:
-
-        raise HTTPException(
-            status_code=400,
-
-            detail=(
-                "No readable text was found. "
-                "The PDF may be scanned or image-based."
-            )
-        )
-
-
-    # ------------------------------------------------------
-    # Store against logged-in user
-    # ------------------------------------------------------
-
-    uploaded_documents[
-        current_user["user_id"]
-    ] = {
-
-        "filename":
-            filename,
-
-        "text":
-            extracted_text[:50000],
-
-        "role":
-            current_user["role"]
-    }
-
-
-    # ------------------------------------------------------
-    # Return result
-    # ------------------------------------------------------
-
+    text = "\n".join(pages)
     return {
-
-        "message":
-            "Document uploaded and processed successfully.",
-
-        "filename":
-            filename,
-
-        "file_type":
-            (
-                "PDF"
-
-                if filename_lower.endswith(
-                    ".pdf"
-                )
-
-                else "TXT"
-            ),
-
-        "characters_extracted":
-            len(extracted_text),
-
-        "preview":
-            extracted_text[:500]
-
+        "message": "Document uploaded and processed successfully.",
+        "filename": filename,
+        "file_type": "PDF" if filename.lower().endswith(".pdf") else "TXT",
+        "pages": len(pages),
+        "characters_extracted": len(text),
+        "preview": text[:500],
     }

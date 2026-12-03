@@ -104,7 +104,7 @@ import {
                 </span>
   
                 <StatusBadge tone="success">
-                  LOCKED
+                  ON SCREEN
                 </StatusBadge>
   
               </div>
@@ -279,7 +279,7 @@ import {
   
               <ShieldCheck size={14} />
   
-              Context locked to{" "}
+              Patient on the screen:{" "}
   
               <strong>
                 Patient {patientId}
