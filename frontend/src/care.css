@@ -261,3 +261,8 @@
 .chat-card p:last-child { margin-bottom: 0; }
 .chat-link { align-self: flex-start; }
 .chat-cards .proposal { margin: 0; }
+
+.quick-login { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted, #64748b); }
+.quick-login button { padding: 4px 12px; border: 1px solid var(--border, #d0d7de); border-radius: 999px; background: white; color: inherit; font-size: 13px; cursor: pointer; }
+.quick-login button:hover:not(:disabled) { border-color: #0b7a6b; color: #0b7a6b; }
+.quick-login button:disabled { opacity: 0.6; cursor: wait; }

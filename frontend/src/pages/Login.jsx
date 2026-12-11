@@ -387,14 +387,14 @@ function Login() {
       .catch(() => {});
   }, []);
 
-  const signInDemo = async () => {
+  const signInDemo = async (account = { email, password }) => {
     setLoading(true);
     setError("");
     try {
       const response = await fetch(`${API}/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(account),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -611,10 +611,24 @@ function Login() {
                   type="button"
                   className="demo-login"
                   disabled={loading || !email || !password}
-                  onClick={signInDemo}
+                  onClick={() => signInDemo()}
                 >
                   Demo sign-in (skips ID card and face)
                 </button>
+              )}
+
+              {demoLogin && (
+                <div className="quick-login">
+                  <span>Quick sign-in:</span>
+                  <button type="button" disabled={loading}
+                    onClick={() => signInDemo({ email: "doctor@medilink.demo", password: "doctor123" })}>
+                    Doctor
+                  </button>
+                  <button type="button" disabled={loading}
+                    onClick={() => signInDemo({ email: "reception@medilink.demo", password: "reception123" })}>
+                    Receptionist
+                  </button>
+                </div>
               )}
 
             </form>
