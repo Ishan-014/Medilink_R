@@ -3,11 +3,15 @@
 The caller uses the keypad. Each key press arrives as a new web request (from Twilio, or from the
 staff app's simulator), so the state of every call is kept in the ivr_calls table.
 
-Who is calling? The caller's number is matched to a patient, or the caller types the number the
-hospital has. Then the caller must type their date of birth. Three wrong answers end the call and
-the patient sees it in their app. Two such calls in an hour pause phone sign-in for that patient.
+Who is calling? The number the call comes from is matched to a patient's phone number, and the
+caller goes straight to the menu. Nothing has to be typed. A call from a number the hospital does not
+have is put through to reception if a number is set, and otherwise ends. Every call shows in the
+patient's app, so a call they did not make can be noticed.
 
-After that the caller can hear their next visit, ask for a visit (the same request as in the app,
+For demos, IVR_DEMO_PATIENT (with demo mode on) answers every unknown number as that patient, so the
+line works from any phone. The demo patients are made up.
+
+The caller can hear their next visit, ask for a visit (the same request as in the app,
 approved by reception), hear their bills, hear who used their record, turn AI access on or off,
 hear their medicines and allergies, or be put through to reception.
 """
@@ -22,9 +26,7 @@ from backend.db import Json, audit, execute, fetch_one
 from backend.services import access_service, billing_service, patient_requests, scheduling_service
 from backend.services.safety_service import split_list
 
-MAX_FAILURES = 3          # wrong answers in one call
 MAX_SILENCES = 3          # times in a row nothing was pressed
-LOCK_AFTER_CALLS = 2      # failed calls in an hour that pause phone sign-in
 IST = timezone(timedelta(hours=5, minutes=30))
 LINE = "phone line"
 
@@ -41,6 +43,14 @@ class Reply:
 
 def reception_number() -> str | None:
     return os.getenv("IVR_RECEPTION_NUMBER", "").strip() or None
+
+
+def demo_patient() -> dict | None:
+    """The patient an unknown caller is answered as, only in demo mode."""
+    patient_id = os.getenv("IVR_DEMO_PATIENT", "").strip().upper()
+    if not patient_id or os.getenv("MEDILINK_DEMO_LOGIN") != "1":
+        return None
+    return fetch_one("SELECT id, name FROM patients WHERE id = %s", (patient_id,))
 
 
 # ------------------------------------------------------------ words
@@ -61,9 +71,7 @@ def rupees(amount: float) -> str:
     return f"{amount:g} rupees"
 
 
-PHONE = "Please enter the 10 digit mobile number the hospital has for you."
-BIRTH = ("To keep your record private, please enter your date of birth as 8 digits: the day, the month, then the year. "
-         "For example, the 14th of May 2001 is 1 4, 0 5, 2 0 0 1.")
+UNKNOWN = "We do not recognise the number you are calling from."
 SHORT_MENU = "Press 9 to hear the menu again, or simply hang up when you are done."
 
 
@@ -91,10 +99,6 @@ def _ai_text(patient_id: str) -> str:
 def prompt(call: dict) -> Reply:
     """The question for the step the call is on."""
     step = call["step"]
-    if step == "phone":
-        return Reply([PHONE], 10)
-    if step == "dob":
-        return Reply([BIRTH], 8)
     if step == "book":
         return Reply([_book_text(call["data"].get("options", []))], 1)
     if step == "ai":
@@ -120,14 +124,6 @@ def _end(call: dict, words: str) -> Reply:
     return Reply([words], end=True)
 
 
-def _locked(patient_id: str | None) -> bool:
-    if not patient_id:
-        return False
-    row = fetch_one("SELECT count(*) AS n FROM audit_log WHERE patient_id = %s AND action = 'phone.failed' "
-                    "AND created_at > now() - interval '1 hour'", (patient_id,))
-    return row["n"] >= LOCK_AFTER_CALLS
-
-
 def _patient(call: dict) -> dict:
     return fetch_one("SELECT * FROM patients WHERE id = %s", (call["patient_id"],)) or {}
 
@@ -137,45 +133,21 @@ def _patient(call: dict) -> dict:
 def _start(call_sid: str, caller: str, simulated: bool) -> Reply:
     execute("DELETE FROM ivr_calls WHERE updated_at < now() - interval '1 day'")
     patient = patient_requests.find_by_contact(caller) if caller else None
-    step = "dob" if patient else "phone"
-    execute("INSERT INTO ivr_calls (call_sid, caller, patient_id, step, simulated) VALUES (%s, %s, %s, %s, %s)",
-            (call_sid, caller, patient["id"] if patient else None, step, simulated))
+    stand_in = not patient and demo_patient()
+    if stand_in:
+        patient = stand_in
+    execute("INSERT INTO ivr_calls (call_sid, caller, patient_id, verified, step, simulated) VALUES (%s, %s, %s, %s, %s, %s)",
+            (call_sid, caller, patient["id"] if patient else None, bool(patient), "menu" if patient else "ended", simulated))
     welcome = "Welcome to MediLink."
-    if patient and _locked(patient["id"]):
-        return _end(_get(call_sid), f"{welcome} For your safety, phone sign-in for this number is paused for an hour "
-                                    "after several wrong answers. Please call the reception desk. Goodbye.")
     if not patient:
-        return Reply([welcome, "We do not recognise the number you are calling from.", PHONE], 10)
-    return Reply([welcome, BIRTH], 8)
-
-
-def _wrong(call: dict, words: str) -> Reply:
-    call = _set(call, failures=call["failures"] + 1)
-    if call["failures"] < MAX_FAILURES:
-        again = prompt(call)
-        return Reply([words] + again.say, again.digits)
-    if call["patient_id"]:
-        audit(LINE, "system", "phone.failed", call["patient_id"], simulated=call["simulated"])
-    return _end(call, "Sorry, we could not confirm who you are. Please visit or call the reception desk. Goodbye.")
-
-
-def _phone(call: dict, digits: str) -> Reply:
-    if len(digits) != 10:
-        return _wrong(call, "That was not a 10 digit number.")
-    patient = patient_requests.find_by_contact(digits)
-    # Always ask for the date of birth next, so a caller cannot find out who is a patient here.
-    _set(call, patient_id=patient["id"] if patient else None, step="dob")
-    return Reply([BIRTH], 8)
-
-
-def _dob(call: dict, digits: str) -> Reply:
-    born = _patient(call).get("date_of_birth") if call["patient_id"] else None
-    if not born or digits != born.strftime("%d%m%Y") or _locked(call["patient_id"]):
-        return _wrong(call, "That does not match our records.")
-    call = _set(call, verified=True, step="menu", failures=0)
-    audit(f"patient:{call['patient_id']}", "patient", "patient.phone_call", call["patient_id"], simulated=call["simulated"])
-    first = (_patient(call).get("name") or "").split(" ")[0]
-    return Reply([f"Thank you, {first}.", menu_text()], 1)
+        if reception_number():
+            return Reply([welcome, UNKNOWN, "Putting you through to the reception desk."], dial=reception_number(), end=True)
+        return Reply([welcome, UNKNOWN, "Please call from the mobile number the hospital has for you, "
+                                        "or visit the reception desk. Goodbye."], end=True)
+    audit(f"patient:{patient['id']}", "patient", "patient.phone_call", patient["id"], simulated=simulated,
+          demo=bool(stand_in))
+    first = (patient.get("name") or "").split(" ")[0]
+    return Reply([welcome, f"Hello, {first}.", menu_text()], 1)
 
 
 def _info(words: str | list[str]) -> Reply:
@@ -273,8 +245,7 @@ def _ai(call: dict, digits: str) -> Reply:
                  else "Done. AI agents may no longer read your record. Your doctors still can.")
 
 
-STEPS: dict[str, Callable[[dict, str], Reply]] = {"phone": _phone, "dob": _dob, "menu": _menu, "book": _book, "ai": _ai}
-NEEDS_SIGN_IN = {"menu", "book", "ai"}
+STEPS: dict[str, Callable[[dict, str], Reply]] = {"menu": _menu, "book": _book, "ai": _ai}
 
 
 def handle(call_sid: str, caller: str | None, digits: str | None, simulated: bool = False) -> Reply:
@@ -284,7 +255,7 @@ def handle(call_sid: str, caller: str | None, digits: str | None, simulated: boo
         return _start(call_sid, caller or "", simulated)
     if call["simulated"] != simulated or call["step"] == "ended":
         return Reply(["This call has ended. Goodbye."], end=True)
-    if call["step"] in NEEDS_SIGN_IN and not call["verified"]:          # never expected; refuse rather than guess
+    if call["step"] not in STEPS or not call["verified"]:              # never expected; refuse rather than guess
         return _end(call, "Sorry, something went wrong. Goodbye.")
     keys = "".join(ch for ch in (digits or "") if ch.isdigit())
     if not keys:

@@ -147,10 +147,15 @@ For patients without a smartphone. They call one Twilio number and use the keypa
 | 0 | Be put through to reception (only if `IVR_RECEPTION_NUMBER` is set) |
 | 9 | Hear the menu again |
 
-**Who is calling?** The caller's number is matched to a patient; otherwise they type the number the hospital has.
-Then they type their date of birth (DDMMYYYY). Three wrong answers end the call and the patient sees "Someone called
-the phone line and could not confirm your date of birth" in their app. Two such calls in an hour pause phone sign-in
-for that patient for an hour. The line never says whether a typed number belongs to a patient.
+**Who is calling?** The number the call comes from is matched to a patient's phone number (the last 10 digits),
+and the caller goes straight to the menu: nothing has to be typed. A number the hospital does not have is put
+through to reception if `IVR_RECEPTION_NUMBER` is set; otherwise the line says it does not recognise the number and
+ends the call. Every call shows in the patient's app ("You called the MediLink phone line"), so a call they did not
+make can be noticed. Caller ID can be faked, so this suits a demo, not real patients.
+
+**Calling from your own phone in a demo.** Set `IVR_DEMO_PATIENT=PAT-101` (demo mode only). A call from any number
+the hospital does not have is then answered as Meera Nair, so the line works from any phone. Her app shows it as
+"A demo call from another number". Leave it empty to turn this off.
 
 **Security.** Every request to `POST /ivr/voice` must carry Twilio's `X-Twilio-Signature`, made with your auth token.
 Without `TWILIO_AUTH_TOKEN` the line is off.
@@ -158,7 +163,8 @@ Without `TWILIO_AUTH_TOKEN` the line is off.
 ### Try it without Twilio
 
 Run the backend with `--demo`, sign in to the staff app, and open **Phone line**. Press **Call**, then use the keypad.
-Meera Nair calls from 9876500101 and was born on 02 03 1959 (press `02031959`). The page can read the answers aloud.
+Meera Nair calls from 9876500101, so the call goes straight to her menu. The page can read the answers aloud.
+To call from your own phone through Twilio, set `IVR_DEMO_PATIENT` (see above).
 
 ### Connect Twilio
 
@@ -173,6 +179,7 @@ Meera Nair calls from 9876500101 and was born on 02 03 1959 (press `02031959`). 
    TWILIO_PHONE_NUMBER=+1...
    TWILIO_PUBLIC_URL=https://your-tunnel.ngrok-free.app
    IVR_RECEPTION_NUMBER=+91...        # optional, for "press 0"
+   IVR_DEMO_PATIENT=PAT-101           # optional, demo only: answer any unknown number as Meera
    ```
 
 4. In the Twilio console, open the number. Under **Voice**, set "A call comes in" to **Webhook**,

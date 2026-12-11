@@ -100,7 +100,9 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
 
 17. **Phone line (2 min).** For patients without a smartphone. Either call your Twilio number,
     or open **Phone line** in the staff app and use the simulator (it needs no Twilio).
-    - Enter `9876500101`, then the date of birth `02031959`. The line greets Meera.
+    - The line greets Meera and reads the menu at once. Nothing is typed. In the simulator the caller is
+      Meera's number; a real call from your own phone is answered as Meera because `.env` has
+      `IVR_DEMO_PATIENT=PAT-101`.
     - Press **1**: her next visit (the one just booked).
     - Press **4**: who used her record recently, read aloud.
     - Press **2**, then **1**: she asks for a visit. It waits on **Approvals**, like the app's request.
@@ -120,10 +122,10 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
   signature and then asks Razorpay itself. No patient data is sent to Razorpay.
 - **Can a patient see other patients, or staff screens?** No. A patient's sign-in works only on the
   patient app's own endpoints, and only for that patient. The Attack Lab tries both.
-- **Can someone call pretending to be the patient?** They need her phone number and date of birth.
-  Three wrong answers end the call; two failed calls in an hour pause phone sign-in for an hour,
-  and the patient sees a warning in her app. A date of birth is not a strong secret, so the phone line
-  can only read and ask; every change still needs a person to approve it.
+- **Can someone call pretending to be the patient?** The line trusts the number the call comes from, and
+  caller ID can be faked. That is fine for a demo, not for real patients: a real line would add a PIN.
+  What limits it: every call shows in the patient's app, and nothing in the medical record changes by phone.
+  A visit asked for by phone still waits for reception to approve it.
 - **Can someone fake a call from Twilio?** No. Every request must carry Twilio's signature, made with our auth token.
 - **Why MCP?** Any MCP client can use these servers: `python -m backend.mcp.server safety`.
 - **39 of 39, is that not too good?** We wrote the cases. It shows the code does what we meant,

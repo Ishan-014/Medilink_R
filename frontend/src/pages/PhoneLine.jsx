@@ -138,8 +138,8 @@ function PhoneLine() {
                 )}
               </div>
               <p className="muted small">
-                Demo: Meera Nair calls from 9876500101, born 02 03 1959 (press 0 2 0 3 1 9 5 9). Clear the number to
-                try an unknown caller.
+                Demo: Meera Nair calls from 9876500101 and hears her menu at once. Change the number to try an
+                unknown caller.
               </p>
 
               <div className="phone-log" ref={log}>
@@ -182,7 +182,7 @@ function PhoneLine() {
                   {setup.phone_number ? ` (${setup.phone_number})` : ""}.
                 </Step>
                 <Step done={!!setup.public_url}>
-                  Make the backend reachable from the internet, for example <code>ngrok http 8000</code>, and put that
+                  Make the backend reachable from the internet, for example <code>ngrok http 127.0.0.1:8000</code>, and put that
                   https address in <code>TWILIO_PUBLIC_URL</code>.
                 </Step>
                 <Step done={setup.ready}>
@@ -196,9 +196,9 @@ function PhoneLine() {
               <p className="muted small">Restart the backend after changing <code>.env</code>. Voice: {setup.voice}, {setup.language}.</p>
               <h3>How callers are checked</h3>
               <ul className="plain-list">
-                <li>The calling number is matched to a patient, or the caller types the number the hospital has.</li>
-                <li>Then they must type their date of birth. Three wrong answers end the call, and the patient sees it in their app.</li>
-                <li>Two such calls in an hour pause phone sign-in for that patient for an hour.</li>
+                <li>The calling number is matched to a patient's phone number, and the caller goes straight to the menu. Nothing is typed.</li>
+                <li>A number the hospital does not have is put through to reception if a number is set, and otherwise the call ends.</li>
+                <li>Every call shows in the patient's app, so a call they did not make can be noticed.</li>
                 <li>Every request from Twilio must carry Twilio's signature, made with your auth token.</li>
                 <li>A visit asked for by phone waits on Approvals, like one from the app.</li>
               </ul>

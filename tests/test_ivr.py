@@ -13,7 +13,7 @@ from backend.routers.ivr import signature_ok
 TOKEN = "test-auth-token"
 PUBLIC = "https://medilink-test.ngrok.app"
 MEERA = "+919876500101"
-MEERA_BORN = "02031959"
+STRANGER = "+911234567890"
 
 
 def test_signature_matches_twilios_published_example():
@@ -31,6 +31,7 @@ def phone(api, monkeypatch):
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", TOKEN)
     monkeypatch.setenv("TWILIO_PUBLIC_URL", PUBLIC)
     monkeypatch.delenv("IVR_RECEPTION_NUMBER", raising=False)
+    monkeypatch.delenv("IVR_DEMO_PATIENT", raising=False)
 
     def turn(sid: str, digits: str | None = None, caller: str = MEERA, sign: bool = True) -> dict:
         form = {"CallSid": sid, "From": caller, "To": "+15005550006"}
@@ -60,11 +61,12 @@ def test_unsigned_requests_are_refused(phone):
     assert fetch_one("SELECT 1 FROM ivr_calls WHERE call_sid = 'CA-unsigned'") is None
 
 
-def test_a_known_caller_signs_in_and_uses_the_menu(phone):
+def test_a_known_caller_goes_straight_to_the_menu(phone):
     r = phone("CA-1")
-    assert r["keys"] == 8 and "date of birth" in r["said"] and r["action"] == f"{PUBLIC}/ivr/voice"
-    r = phone("CA-1", MEERA_BORN)
-    assert r["said"].startswith("Thank you, Meera.") and r["keys"] == 1
+    assert r["said"].startswith("Welcome to MediLink. Hello, Meera. Press 1") and r["keys"] == 1
+    assert r["action"] == f"{PUBLIC}/ivr/voice" and "date of birth" not in r["said"]
+    call = fetch_one("SELECT action, detail FROM audit_log WHERE action = 'patient.phone_call'")
+    assert call["detail"]["simulated"] is False
 
     assert "nothing to pay" in phone("CA-1", "3")["said"] or "unpaid" in phone("CA-1", "3")["said"]
     meds = phone("CA-1", "6")["said"]
@@ -83,7 +85,6 @@ def test_a_known_caller_signs_in_and_uses_the_menu(phone):
 
 def test_ai_access_can_be_turned_off_by_phone(phone):
     phone("CA-2")
-    phone("CA-2", MEERA_BORN)
     assert "allowed to read your record" in phone("CA-2", "5")["said"]
     assert "may no longer read" in phone("CA-2", "1")["said"]
     assert fetch_one("SELECT ai_access FROM patient_preferences WHERE patient_id = 'PAT-101'")["ai_access"] is False
@@ -92,49 +93,41 @@ def test_ai_access_can_be_turned_off_by_phone(phone):
 def test_the_caller_hears_who_used_the_record(phone, api, login):
     api.get("/doctor/patient/PAT-101", headers=login("doctor"))
     phone("CA-3")
-    phone("CA-3", MEERA_BORN)
     said = phone("CA-3", "4")["said"]
     assert "Dr. Demo (Doctor) opened your record" in said and "@" not in said
 
 
-def test_unknown_number_must_type_a_registered_number_and_birth_date(phone):
-    r = phone("CA-4", caller="+911234567890")
-    assert r["keys"] == 10 and "do not recognise" in r["said"]
-    assert phone("CA-4", "9876500101")["keys"] == 8
-    assert phone("CA-4", MEERA_BORN)["said"].startswith("Thank you, Meera.")
+def test_an_unknown_number_hears_nothing_about_anyone(phone):
+    r = phone("CA-4", caller=STRANGER)
+    assert r["hangup"] and "do not recognise" in r["said"] and r["keys"] is None
+    assert phone("CA-4", "1")["hangup"]                    # the call is over: no menu, whatever is pressed
+    assert fetch_one("SELECT count(*) AS n FROM audit_log WHERE action = 'patient.phone_call'")["n"] == 0
 
 
-def test_an_unregistered_number_is_not_given_away(phone):
-    phone("CA-5", caller="+911234567890")
-    r = phone("CA-5", "9999999999")              # nobody has this number, but the line does not say so
-    assert r["keys"] == 8 and "date of birth" in r["said"]
-    phone("CA-5", "01011990")
-    phone("CA-5", "01011990")
-    assert phone("CA-5", "01011990")["hangup"]
+def test_an_unknown_number_is_put_through_to_reception_when_set(phone, monkeypatch):
+    monkeypatch.setenv("IVR_RECEPTION_NUMBER", "+914840000000")
+    r = phone("CA-5", caller=STRANGER)
+    assert r["dial"] == "+914840000000" and "Meera" not in r["said"]
 
 
-def test_three_wrong_birth_dates_end_the_call_and_the_patient_is_told(phone, api):
-    phone("CA-6")
-    assert "does not match" in phone("CA-6", "01011990")["said"]
-    phone("CA-6", "01011990")
-    r = phone("CA-6", "01011990")
-    assert r["hangup"] and "could not confirm" in r["said"]
-    assert phone("CA-6", MEERA_BORN)["hangup"]             # the call is over, even with the right answer
-    titles = [r["action"] for r in fetch_all("SELECT action FROM audit_log WHERE patient_id = 'PAT-101'")]
-    assert "phone.failed" in titles and "patient.phone_call" not in titles
+def test_a_withheld_number_is_not_recognised(phone):
+    assert "do not recognise" in phone("CA-6", caller="anonymous")["said"]
 
 
-def test_two_failed_calls_pause_phone_sign_in(phone):
-    for sid in ("CA-7", "CA-8"):
-        phone(sid)
-        for _ in range(3):
-            phone(sid, "01011990")
-    r = phone("CA-9")
-    assert r["hangup"] and "paused" in r["said"]
-    # Typing the number from another phone does not get around it either.
-    phone("CA-10", caller="+911234567890")
-    phone("CA-10", "9876500101")
-    assert "does not match" in phone("CA-10", MEERA_BORN)["said"]
+def test_demo_mode_answers_any_number_as_the_demo_patient(phone, monkeypatch):
+    monkeypatch.setenv("IVR_DEMO_PATIENT", "PAT-102")
+    monkeypatch.setenv("MEDILINK_DEMO_LOGIN", "1")
+    r = phone("CA-13", caller=STRANGER)
+    assert "Hello, Rohan." in r["said"] and r["keys"] == 1
+    assert phone("CA-14")["said"].startswith("Welcome to MediLink. Hello, Meera.")   # a known number is still its own patient
+    detail = fetch_one("SELECT detail FROM audit_log WHERE action = 'patient.phone_call' AND patient_id = 'PAT-102'")["detail"]
+    assert detail["demo"] is True
+
+
+def test_the_demo_patient_is_never_used_outside_demo_mode(phone, monkeypatch):
+    monkeypatch.setenv("IVR_DEMO_PATIENT", "PAT-102")
+    monkeypatch.setenv("MEDILINK_DEMO_LOGIN", "0")
+    assert phone("CA-15", caller=STRANGER)["hangup"]
 
 
 def test_silence_three_times_ends_the_call(phone):
@@ -146,7 +139,6 @@ def test_silence_three_times_ends_the_call(phone):
 
 def test_press_zero_reaches_reception_only_when_set(phone, monkeypatch):
     phone("CA-12")
-    phone("CA-12", MEERA_BORN)
     assert "not an option" in phone("CA-12", "0")["said"]
     monkeypatch.setenv("IVR_RECEPTION_NUMBER", "+914840000000")
     assert phone("CA-12", "0")["dial"] == "+914840000000"
@@ -156,9 +148,9 @@ def test_simulator_needs_staff_and_demo_mode(api, login, monkeypatch):
     assert api.post("/ivr/simulate", json={"caller": "9876500101"}).status_code in (401, 403)
     doctor = login("doctor")
     r = api.post("/ivr/simulate", headers=doctor, json={"caller": "9876500101"}).json()
-    assert r["call_id"].startswith("SIM-") and r["digits"] == 8
-    r = api.post("/ivr/simulate", headers=doctor, json={"call_id": r["call_id"], "digits": MEERA_BORN}).json()
-    assert r["say"][0] == "Thank you, Meera."
+    assert r["call_id"].startswith("SIM-") and r["digits"] == 1 and r["say"][1] == "Hello, Meera."
+    r = api.post("/ivr/simulate", headers=doctor, json={"call_id": r["call_id"], "digits": "6"}).json()
+    assert "Sulfa drugs" in " ".join(r["say"])
     # A simulated call cannot be continued as a real Twilio call, and the other way round.
     assert api.post("/ivr/simulate", headers=doctor, json={"call_id": "CA-real", "digits": "1"}).status_code == 400
     feed = [i for i in fetch_all("SELECT detail FROM audit_log WHERE action = 'patient.phone_call'")]

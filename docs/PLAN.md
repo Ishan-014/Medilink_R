@@ -82,9 +82,8 @@ Idea: **the patient can see what happened to their record, and say no to AI.**
 
 Idea: **a basic phone gets the same rights as the app.**
 
-1. **IVR over Twilio.** One number, keypad only. The caller is matched by their number, or types it, and must type
-   their date of birth. Three wrong answers end the call and the patient is told in the app. Two failed calls in an
-   hour pause phone sign-in.
+1. **IVR over Twilio.** One number, keypad only. The caller is recognised by the number they call from and goes
+   straight to the menu. Unknown numbers go to reception, or the call ends. Every call shows in the patient's app.
 2. **Same rules as the app.** Next visit, ask for a visit (approved by reception), bills, who used the record, AI
    access on or off, medicines and allergies, and "press 0" for reception.
 3. **Twilio signature** on every request. No auth token, no phone line.
