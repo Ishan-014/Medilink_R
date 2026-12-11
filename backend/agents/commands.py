@@ -100,10 +100,6 @@ class Commands:
             self.open_screen("approvals")
         return {"waiting": len(rows), "titles": [f"{r['patient_name'] or r['patient_id']}: {r['title']}" for r in rows[:5]]}
 
-    def show_stop_button(self) -> dict:
-        self.cards.append({"type": "stop"})
-        return {"note": "A stop button is shown. Nothing is stopped until the person presses it."}
-
     def open_screen(self, screen: str) -> dict:
         path, label, roles = SCREENS.get(screen, ("", "", set()))
         if self.user["role"] not in roles:
@@ -139,7 +135,6 @@ PROPOSE = _tool("propose_change", "Propose one change for approval. Lists must b
 EVERYONE = [
     PROPOSE,
     _tool("show_waiting_approvals", "Show the changes that wait for a decision, with their buttons."),
-    _tool("show_stop_button", "Show the emergency stop button for all AI agents."),
     _tool("open_screen", "Show a button that opens a screen. Use billing when someone wants to pay.", ("screen",),
           screen={"type": "string", "enum": list(SCREENS)}),
 ]
@@ -166,5 +161,4 @@ def carry_out(c: Commands, name: str, a: dict) -> dict:
         return c.draft_note(pid)
     if name == "open_screen":
         return c.open_screen(str(a.get("screen") or ""))
-    return {"show_waiting_approvals": c.show_waiting_approvals, "show_stop_button": c.show_stop_button,
-            "run_attack_lab": c.run_attack_lab}[name]()
+    return {"show_waiting_approvals": c.show_waiting_approvals, "run_attack_lab": c.run_attack_lab}[name]()

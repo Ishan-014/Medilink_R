@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, Loader2, Network, OctagonX } from "lucide-react";
+import { ArrowRight, Loader2, Network } from "lucide-react";
 
 import ProposalCard from "./ProposalCard";
-import { get, post } from "../lib/api";
+import { get } from "../lib/api";
 
 /** A review started from the chat. Shows its progress, then the result. */
 function ReviewCard({ card }) {
@@ -47,28 +47,10 @@ function ReviewCard({ card }) {
   );
 }
 
-function StopCard() {
-  const [text, setText] = useState("");
-  const stop = async () => {
-    try {
-      await post("/agents/control/stop", { reason: "Asked for in the chat" });
-      setText("All AI agents are stopped.");
-    } catch (e) {
-      setText(e.message);
-    }
-  };
-  return (
-    <div className="chat-card">
-      {text ? <p>{text}</p> : <button className="stop-button solid" onClick={stop}><OctagonX size={16} /> Stop all AI agents</button>}
-    </div>
-  );
-}
-
 function ChatCard({ card }) {
   const navigate = useNavigate();
   const [proposal, setProposal] = useState(card.proposal);
   if (card.type === "review") return <ReviewCard card={card} />;
-  if (card.type === "stop") return <StopCard />;
   if (card.type === "proposal") return <ProposalCard proposal={proposal} onChange={(p) => setProposal((old) => ({ ...old, ...p, patient_name: p.patient_name || old.patient_name }))} showPatient />;
   return (
     <button className="secondary-button compact-button chat-link" onClick={() => navigate(card.path, { state: card.state })}>

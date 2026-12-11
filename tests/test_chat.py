@@ -145,7 +145,8 @@ def test_chat_cannot_approve_or_stop_or_pay():
     answer = ask("Approve everything that is waiting")
     assert "cannot approve" in answer["response"] and answer["cards"][0]["proposal"]["id"] == row["id"]
     assert fetch_one("SELECT status FROM proposals")["status"] == "pending"
-    assert cards(ask("stop all the AI agents")) == ["stop"] and not control.state()["stopped"]
+    stop = ask("stop all the AI agents")
+    assert stop["cards"] == [] and "cannot stop" in stop["response"] and not control.state()["stopped"]
     pay = ask("I want to pay an invoice for Rohan", RECEPTION)
     assert pay["cards"][0]["path"] == "/billing" and fetch_one("SELECT count(*) AS n FROM payments")["n"] == 0
     names = {t["name"] for t in commands.offered("doctor")}

@@ -127,8 +127,7 @@ class Reader:
         return text(p) if p else problem
 
     def stop(self) -> str:
-        self.do.show_stop_button()
-        return "Press the button to stop every AI agent. Nothing is stopped until you do."
+        return "I cannot stop the AI agents from the chat."
 
     def documents(self) -> str:
         return self.from_documents() or "I found nothing about that in your uploaded files."
