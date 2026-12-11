@@ -4,7 +4,8 @@
     python -m scripts.dev --private-db   # makes its own PostgreSQL in .devdb (needs requirements-dev.txt)
 
 Add --demo for a presentation: a password-only sign-in button, simulated bedside readings,
-and simulated payments when there are no Razorpay test keys.
+simulated payments when there are no Razorpay test keys, and patient app sign-in codes shown on screen.
+Add --lan to let a phone on the same Wi-Fi reach it (for the patient app in mobile/).
 """
 
 import argparse
@@ -51,6 +52,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--private-db", action="store_true")
     parser.add_argument("--demo", "--demo-login", dest="demo", action="store_true")
+    parser.add_argument("--lan", action="store_true", help="listen on every network, not only this computer")
     args = parser.parse_args()
     with socket.socket() as probe:          # a second start must not stop the first one's database
         if probe.connect_ex(("127.0.0.1", 8000)) == 0:
@@ -65,7 +67,7 @@ def main() -> None:
         subprocess.run([sys.executable, "-m", "scripts.init_db"], cwd=ROOT, check=True)
         import uvicorn
 
-        uvicorn.run("backend.main:app", host="127.0.0.1", port=8000)
+        uvicorn.run("backend.main:app", host="0.0.0.0" if args.lan else "127.0.0.1", port=8000)
     finally:
         if binaries:
             subprocess.run([binaries / "pg_ctl", "-D", ROOT / ".devdb", "-m", "fast", "stop"], stdout=subprocess.DEVNULL)

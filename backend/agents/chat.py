@@ -9,11 +9,12 @@ import logging
 from datetime import date
 from typing import Any
 
-from backend import control
+from backend import consent, control
 from backend.agents import ai, commands
 from backend.agents.commands import DOCTORS_ONLY, Commands
 from backend.agents.intents import Reader
-from backend.mcp.gateway import GATEWAY
+from backend.mcp.gateway import GATEWAY, CallResult
+from backend.services import access_service
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,13 @@ def run_conversation(message: str, history: list[dict] | None = None, user: dict
     todo = Commands(user, message, steps)
 
     def quiet(server: str, tool: str, arguments: dict) -> Any:
-        return GATEWAY.call(server, tool, arguments, user["role"], owner=user.get("user_id"))
+        patient = arguments.get("patient_id")
+        if patient and not consent.allows_ai(patient):         # the patient turned AI off in their app
+            return CallResult(server, tool, dict(arguments), ok=False, error=consent.MESSAGE)
+        r = GATEWAY.call(server, tool, arguments, user["role"], owner=user.get("user_id"))
+        if r.ok and patient:
+            access_service.record_view(user, patient, "chat")
+        return r
 
     def call(server: str, tool: str, arguments: dict) -> Any:
         r = quiet(server, tool, arguments)

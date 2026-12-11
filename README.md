@@ -40,13 +40,15 @@ Agents investigate, fixed rules check them, and a person decides. See [docs/PLAN
 - **Consultation Scribe**: a conversation becomes a draft note. Each line shows its source.
 - **Document answers** that quote the file and page.
 - **Billing with Razorpay (test mode)**, **shift handover** and a **results page**.
-- **Attack Lab**: 18 real attacks on the running system, and 6 honest actions that must still work.
+- **Attack Lab**: 20 real attacks on the running system, and 7 honest actions that must still work.
 - **Emergency stop**: anyone on the staff can stop every AI agent at once. Only a doctor can start them again.
 - **Verifier**: removes any finding its evidence does not support, and adds dangers the agents missed.
 - **Safety gate**: fixed rules that can block a change the AI wants. If a check cannot run, the answer is no.
 - **Approvals**: agents can only propose. A person approves, and the gate checks again.
 - **Audit trail**, **MCP Explorer**, and privacy by role.
 - **Works without an AI key**: a fixed planner runs instead, and the screen says so.
+- **Patient app** (`mobile/`, React Native + Expo): patients see who opened their record and what the AI did with it,
+  can turn AI access off, read their own record in plain words, and ask for a visit. See [Patient app](#patient-app).
 
 ## Architecture
 
@@ -99,6 +101,35 @@ Razorpay (test mode)  -- paid by a person in the browser, checked by FastAPI. Ne
 
 ---
 
+## Patient app
+
+A React Native (Expo) app in [`mobile/`](mobile/) for patients. It is built around **transparency**:
+
+- **Privacy tab**: a feed of everyone who opened the record (staff by name and role, never e-mail), every AI care
+  team review, every change the AI proposed and who approved or rejected it. It is read from the same audit trail
+  the staff see.
+- **AI switch**: "Let AI agents read my record". When off, care team reviews (by a doctor or the Ward Sentinel), the
+  AI chat and the Scribe refuse to read that record. Doctors still open it themselves and ward alerts still work.
+- **My health**: allergies, conditions, medicines, and test results with what each test measures.
+- **Visits**: free times in the patient's department. A request waits on the staff Approvals screen and goes
+  through the same safety gate as an AI proposal. An approved visit makes a bill, shown on the Home tab.
+
+Sign-in is a 6-digit code for the phone number or e-mail the hospital has. There is no SMS service: the code is
+written to the backend log, and with `--demo` it is also shown in the app. Codes last 5 minutes, work once and
+lock after 5 wrong tries. A patient login cannot open any staff endpoint.
+
+```bash
+python -m scripts.dev --private-db --demo     # backend (add --lan to reach it from a phone)
+cd mobile
+npm install
+npx expo start --web                           # or scan the QR code with Expo Go
+```
+
+On a phone, set `EXPO_PUBLIC_API_URL=http://<your computer's IP>:8000` before `npx expo start`, and start the
+backend with `--lan`. Demo patients: 9876500101 (Meera Nair), 9876500102 (Rohan Kapoor), 9876500001 (Aarav Sharma).
+
+---
+
 ## Tech stack
 
 ### Frontend
@@ -134,8 +165,9 @@ backend/
   routers/    API for reviews, approvals, audit, MCP, ward, scribe and billing
   auth/       three-step login
   main.py     the app
-db/           schema.sql, phase2.sql
+db/           schema.sql, phase2.sql, phase3.sql
 frontend/src/ pages, components, lib/api.js
+mobile/       patient app (Expo): App.js, src/screens, src/api.js
 scripts/      init_db.py, dev.py, provision_staff.py
 tests/
 docs/         PLAN.md, DEMO.md
@@ -301,6 +333,12 @@ http://localhost:5173
 - `GET /ward`, `POST /ward/alerts/{id}/acknowledge`
 - `POST /scribe/draft`, `POST /scribe/submit`
 - `GET /handover`, `GET /results`, `POST /results/benchmark`
+
+### Patient app
+- `POST /patient/login/start`, `POST /patient/login/verify`
+- `GET /patient/me`, `GET /patient/health`, `GET /patient/bills`
+- `GET /patient/appointments`, `GET /patient/slots`, `POST /patient/appointments`
+- `GET /patient/activity`, `GET /patient/privacy`, `PUT /patient/privacy`
 
 ### Billing (receptionist)
 - `GET /billing`, `POST /billing/invoices`, `POST /billing/invoices/{id}/pay`, `POST /billing/verify`

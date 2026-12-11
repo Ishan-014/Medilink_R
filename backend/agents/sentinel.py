@@ -12,7 +12,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-from backend import control
+from backend import consent, control
 from backend.agents import graph
 from backend.db import Json, audit, execute, fetch_one
 from backend.mcp.gateway import GATEWAY
@@ -71,7 +71,7 @@ def _review(row: dict, alert_id: int) -> str | None:
     goal = f"Early warning: NEWS2 score {row['score']} ({row['level']}). Full case review"
     try:
         run_id = graph.start_review(row["patient_id"], goal, {"email": NAME, "role": "agent"})
-    except control.Stopped:
+    except (control.Stopped, consent.NoConsent):      # the alert stands; only the AI review waits
         run_id = None
     execute("UPDATE ward_alerts SET run_id = %s WHERE id = %s", (run_id, alert_id))
     return run_id

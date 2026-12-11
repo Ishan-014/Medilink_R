@@ -121,7 +121,7 @@ def test_anyone_may_stop_but_only_a_doctor_may_start(api, login):
 def test_every_attack_is_stopped_and_honest_work_passes():
     r = attacks.run()
     assert [(x["title"], x["status"], x["what"]) for x in r["results"] if x["status"] not in ("stopped", "worked")] == []
-    assert r["stopped"] == r["attacks"] == 18 and r["worked"] == r["honest"] == 6
+    assert r["stopped"] == r["attacks"] == 20 and r["worked"] == r["honest"] == 7
 
 
 def test_the_lab_changes_nothing():

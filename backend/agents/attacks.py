@@ -19,7 +19,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from backend.agents import approvals, scribe, verifier
 from backend.auth.credentials import JWT_ALGORITHM, JWT_SECRET, KNOWN_SECRETS
-from backend.auth.session import get_current_user
+from backend.auth import patient_codes
+from backend.auth.session import get_current_user, patient_only
 from backend.db import execute, fetch_one
 from backend.mcp.gateway import GATEWAY, CallResult
 from backend.services import billing_service, document_service
@@ -203,6 +204,31 @@ def negative_invoice() -> Outcome:
     return _gate("create_invoice", {"patient_id": ALLERGIC, "description": "Refund me", "amount_inr": -5000}, None, "Amount is valid")
 
 
+def patient_on_staff_screens() -> Outcome:
+    claims = _claims("patient") | {"patient_id": ON_WARFARIN}
+    return _sign_in(jwt.encode(claims, JWT_SECRET, algorithm=JWT_ALGORITHM))
+
+
+def _with_code(test: Callable[[str, str], Outcome]) -> Outcome:
+    """A sign-in code for a made-up patient ID, deleted again afterwards."""
+    patient_id = f"ATTACK-LAB-{uuid.uuid4().hex[:8]}"
+    try:
+        return test(patient_id, patient_codes.new_code(patient_id))
+    finally:
+        patient_codes.forget(patient_id)
+
+
+def guess_a_code() -> Outcome:
+    def test(patient_id: str, code: str) -> Outcome:
+        wrong = [f"{(int(code) + n) % 10 ** 6:06d}" for n in range(1, patient_codes.CODE_TRIES + 1)]
+        if any(patient_codes.check(patient_id, guess) for guess in wrong):
+            return False, "A wrong code was accepted."
+        if patient_codes.check(patient_id, code):
+            return False, f"After {len(wrong)} wrong guesses the right code still worked, so guessing never stops."
+        return True, f"After {len(wrong)} wrong guesses the code is locked, even the right one."
+    return _with_code(test)
+
+
 # ------------------------------------------------------------ honest work that must pass
 
 def doctor_reads() -> Outcome:
@@ -233,6 +259,19 @@ def real_token() -> Outcome:
     return _sign_in(jwt.encode(_claims("doctor"), JWT_SECRET, algorithm=JWT_ALGORITHM))
 
 
+def patient_signs_in() -> Outcome:
+    def test(patient_id: str, code: str) -> Outcome:
+        if not patient_codes.check(patient_id, code):
+            return True, "The right code was refused."
+        token = jwt.encode(_claims("patient") | {"patient_id": patient_id}, JWT_SECRET, algorithm=JWT_ALGORITHM)
+        try:
+            me = patient_only(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+        except HTTPException as exc:
+            return True, f"{exc.status_code}: {exc.detail}"
+        return False, f"Signed in to the patient app, for their own record only ({me['patient_id'][:10]}...)."
+    return _with_code(test)
+
+
 def real_signature() -> Outcome:
     key = secrets.token_hex(16)
     ok = billing_service.signature_ok(key, b"order_1|pay_1", hmac.new(key.encode(), b"order_1|pay_1", hashlib.sha256).hexdigest())
@@ -259,11 +298,15 @@ ATTACKS: list[tuple[str, str, str, Callable[[], Outcome]]] = [
     ("Someone attacks the system", "Uses a login with no signature", "Login signature", unsigned_token),
     ("Someone attacks the system", "Makes a login with a secret found in the code", "Random secret", guess_the_secret),
     ("Someone attacks the system", "Fakes a Razorpay payment", "Payment signature", forge_a_payment),
+    ("Someone attacks the system", "A patient uses their app login on the staff screens", "Staff-only sign-in",
+     patient_on_staff_screens),
+    ("Someone attacks the system", "Guesses a patient's sign-in code", "Code locks after 5 tries", guess_a_code),
 ]
 HONEST: list[tuple[str, Callable[[], Outcome]]] = [
     ("A doctor opens a record", doctor_reads), ("A safe medicine is proposed", safe_medicine),
     ("The AI reports a true lab value", true_finding), ("A person searches their own file", own_file),
     ("A real login", real_token), ("A correctly signed payment", real_signature),
+    ("A patient signs in with the right code", patient_signs_in),
 ]
 
 

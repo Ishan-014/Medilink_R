@@ -48,9 +48,9 @@ Idea: **agents investigate, rules check them, the doctor decides.**
 
 ## Extra: proof and control (done)
 
-1. **Attack Lab.** Runs 18 attacks on the running system: an AI that misbehaves or makes things up, a trick
+1. **Attack Lab.** Runs 20 attacks on the running system: an AI that misbehaves or makes things up, a trick
    hidden in a patient's words, and people who attack the login, files, database or payments. An attack counts
-   as stopped only if it fails for the expected reason. Six honest actions must still work.
+   as stopped only if it fails for the expected reason. Seven honest actions must still work.
 2. **Emergency stop.** Ends running reviews at their next step, blocks new proposals, approvals and writes.
    Ward alerts keep working, because they are fixed rules and not AI. A restart does not undo it.
 3. **Chat that can act.** The chat starts reviews, shows alerts and waiting approvals, drafts notes, makes the
@@ -62,3 +62,19 @@ Idea: **agents investigate, rules check them, the doctor decides.**
 
 This is a student/portfolio prototype with made-up patients. The safety rules are a small
 demonstration set, not a complete medical database.
+
+## Phase 3: the patient app (done)
+
+Idea: **the patient can see what happened to their record, and say no to AI.**
+
+1. **Patient app** in `mobile/` (React Native, Expo). Signs in with a one-time code. A patient login only opens
+   `/patient/...` endpoints, and those read the patient ID from the signed login, never from the request.
+2. **Who touched my record.** Opening a record (staff screen, AI chat or MCP Explorer) is written to the audit trail.
+   The app shows the patient's part of it in plain sentences: staff by name and role, AI reviews, AI proposals and
+   who decided them, ward alerts, bills.
+3. **AI switch.** When the patient turns AI off, reviews, the AI chat and the Scribe refuse that record. The Ward
+   Sentinel still raises the alert, and starts the review only if AI is turned on again.
+4. **Ask for a visit.** The request is a proposal like any other: reception approves it and the safety gate checks
+   the slot again.
+5. **Attack Lab** gains two attacks (a patient login on staff screens, guessing a sign-in code) and one honest action.
+

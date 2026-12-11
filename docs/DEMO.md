@@ -45,8 +45,8 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
 9. **MCP Explorer (45 s).** Seven servers, 38 tools. Try `create_invoice`: refused, because it needs approval.
    There is no payment tool at all: an agent can never take money.
 
-10. **Attack Lab (60 s).** Press "Start the attacks". 18 attacks on the live system, each one stopped.
-    Say what stopped it: gateway, safety gate, verifier or login. The six honest actions still work.
+10. **Attack Lab (60 s).** Press "Start the attacks". 20 attacks on the live system, each one stopped.
+    Say what stopped it: gateway, safety gate, verifier or login. The seven honest actions still work.
 
 11. **MediLink AI chat (90 s).** Type these one at a time:
     - "Start a review for Meera": the review runs inside the chat (about 50 seconds with the AI model).
@@ -77,5 +77,5 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
 - **Why MCP?** Any MCP client can use these servers: `python -m backend.mcp.server safety`.
 - **39 of 39, is that not too good?** We wrote the cases. It shows the code does what we meant,
   not how it would do in a real hospital.
-- **So nobody can hack it?** We cannot say that. We chose these 18 attacks. Others may exist.
+- **So nobody can hack it?** We cannot say that. We chose these 20 attacks. Others may exist.
 - **Is it safe for real patients?** No. The rules are a small demonstration set.

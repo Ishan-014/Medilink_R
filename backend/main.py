@@ -28,13 +28,15 @@ from backend.auth.router import router as auth_router
 from backend.auth.credentials import JWT_SECRET, JWT_ALGORITHM
 from backend.auth.session import doctor_only, get_current_user, receptionist_only
 from backend.agents.chat import run_conversation
+from backend.consent import NoConsent
 from backend.control import Stopped
 from backend.db import connect
 from backend.mcp.gateway import GATEWAY
 from backend.routers.care import interrupt_old_runs, router as care_router
 from backend.agents import sentinel
 from backend.routers.phase2 import router as phase2_router
-from backend.services import document_service
+from backend.routers.patient import router as patient_router
+from backend.services import access_service, document_service
 from backend.services.patient_service import administrative_view
 
 # ==========================================================
@@ -61,11 +63,17 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(care_router)
 app.include_router(phase2_router)
+app.include_router(patient_router)      # the patient app (mobile/)
 
 
 @app.exception_handler(Stopped)
 def agents_are_stopped(_request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(NoConsent)
+def patient_said_no(_request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=403)
 
 
 # ==========================================================
@@ -77,7 +85,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
-        "http://127.0.0.1:5173"
+        "http://127.0.0.1:5173",
+        "http://localhost:8081",        # the patient app, run in a browser (npx expo start --web)
+        "http://127.0.0.1:8081",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -304,13 +314,17 @@ def one_patient(patient_id):
 
 @app.get("/doctor/patient/{patient_id}")
 def doctor_patient_detail(patient_id: str, current_user=Depends(doctor_only)):
-    return one_patient(patient_id)
+    patient = one_patient(patient_id)
+    access_service.record_view(current_user, patient["id"], "record")      # the patient sees this in their app
+    return patient
 
 
 @app.get("/receptionist/patient/{patient_id}")
 def receptionist_patient_detail(patient_id: str, current_user=Depends(receptionist_only)):
     # Receptionists get administrative fields only, never clinical ones.
-    return normalize_patient_record(administrative_view(one_patient(patient_id)))
+    patient = one_patient(patient_id)
+    access_service.record_view(current_user, patient["id"], "record")
+    return normalize_patient_record(administrative_view(patient))
 
 
 # ==========================================================

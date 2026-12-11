@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from backend import control
+from backend import consent, control
 from backend.agents import scribe, sentinel
 from backend.auth.session import doctor_only, get_current_user, receptionist_only
 from backend.db import audit, fetch_all, fetch_one
@@ -112,7 +112,9 @@ def scribe_sample(user=Depends(doctor_only)):
 @router.post("/scribe/draft")
 def scribe_draft(data: Draft, user=Depends(doctor_only)):
     control.require_running()
-    return scribe.draft(patient_or_404(data.patient_id), data.transcript, user["role"])
+    patient_id = patient_or_404(data.patient_id)
+    consent.require_ai(patient_id)
+    return scribe.draft(patient_id, data.transcript, user["role"])
 
 
 @router.post("/scribe/submit")

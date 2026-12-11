@@ -7,6 +7,7 @@ are shown as buttons, so a person presses them.
 import re
 from typing import Any
 
+from backend import consent
 from backend.agents import ai, approvals, attacks, graph, scribe
 from backend.mcp.gateway import GATEWAY
 
@@ -40,6 +41,8 @@ class Commands:
     def start_review(self, patient_id: str, goal: str = "Full case review") -> dict:
         if not self.doctor:
             return {"error": DOCTORS_ONLY}
+        if not consent.allows_ai(patient_id):
+            return {"error": consent.MESSAGE}
         r = GATEWAY.call("ehr", "get_patient", {"patient_id": patient_id}, "doctor")
         if not r.ok or not r.data:
             return {"error": r.error or "I found no patient with that ID."}
@@ -52,6 +55,8 @@ class Commands:
         """Uses the person's own words, not a copy made by a model."""
         if not self.doctor:
             return {"error": DOCTORS_ONLY}
+        if not consent.allows_ai(patient_id):
+            return {"error": consent.MESSAGE}
         spoken = transcript(self.message)
         if not spoken:
             return {"error": "Paste the conversation with lines that start with \"Doctor:\" and \"Patient:\"."}

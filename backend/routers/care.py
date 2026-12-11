@@ -12,6 +12,7 @@ from backend.agents import ai, approvals, attacks, graph
 from backend.agents.team import SPECIALISTS
 from backend.auth.session import doctor_only, get_current_user
 from backend.db import audit, execute, fetch_all, fetch_one
+from backend.services import access_service
 from backend.mcp.gateway import GATEWAY
 
 router = APIRouter(tags=["care"])
@@ -146,7 +147,10 @@ def mcp_servers(user=Depends(doctor_only)):
 def mcp_call(data: ToolCall, user=Depends(doctor_only)):
     """Try a tool from the MCP Explorer. Tools that change data are refused here too."""
     r = GATEWAY.call(data.server, data.tool, data.arguments, user["role"], owner=user["user_id"])
-    audit(user["email"], user["role"], "mcp.try", data.arguments.get("patient_id"), tool=f"{data.server}.{data.tool}", ok=r.ok)
+    patient = str(data.arguments.get("patient_id") or "").strip().upper() or None
+    if patient and not fetch_one("SELECT 1 FROM patients WHERE id = %s", (patient,)):
+        patient = None              # the audit trail is read per patient, so keep only real ones
+    audit(user["email"], user["role"], "mcp.try", patient, tool=f"{data.server}.{data.tool}", ok=r.ok)
     return {"ok": r.ok, "data": r.data, "error": r.error, "ms": r.ms}
 
 

@@ -12,7 +12,7 @@ from typing import Any, Callable
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
-from backend import control
+from backend import consent, control
 from backend.agents import ai, approvals, offline, verifier
 from backend.agents.state import CareState
 from backend.agents.team import SPECIALISTS
@@ -176,6 +176,7 @@ GRAPH = _build()
 
 def start_review(patient_id: str, goal: str, user: dict, wait: bool = False) -> str:
     control.require_running()
+    consent.require_ai(patient_id)          # the patient may have turned AI off in their app
     run_id = uuid.uuid4().hex[:12]
     mode = "ai" if ai.available() else "offline"
     execute("INSERT INTO agent_runs (id, patient_id, goal, mode, created_by) VALUES (%s, %s, %s, %s, %s)",

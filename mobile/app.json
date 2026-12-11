@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "MediLink",
+    "slug": "medilink-patient",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "demo.medilink.patient"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#087b70",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "demo.medilink.patient"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ],
+    "scheme": "medilink"
+  }
+}
