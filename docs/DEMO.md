@@ -1,8 +1,8 @@
-# Demo script (about 13 minutes)
+# Demo script (about 20 minutes)
 
 ## Start
 
-Two terminals in the project folder:
+Three terminals in the project folder:
 
 ```powershell
 .venv\Scripts\python -m scripts.dev --private-db --demo
@@ -12,13 +12,29 @@ Two terminals in the project folder:
 npm --prefix frontend run dev
 ```
 
-Open http://localhost:5173. Click **Doctor**, then **Demo sign-in**.
+```powershell
+npm --prefix mobile run web
+```
+
+- Staff app: http://localhost:5173. Click **Doctor**, then **Demo sign-in**.
+- Patient app: http://localhost:8081. Narrow the browser window, or open it on a phone (see `mobile/README.md`).
+
+For a real phone call, also run a fourth terminal (see "Phone line (IVR)" in the README):
+
+```powershell
+ngrok http 127.0.0.1:8000
+```
+
+Put the `https://` address it shows in `TWILIO_PUBLIC_URL` in `.env`, restart the backend,
+and set `<that address>/ivr/voice` (HTTP POST) as the voice webhook on your Twilio number.
+On the free ngrok plan the address changes each time ngrok starts.
 
 Start the backend again shortly before you show it. That gives the ward fresh readings.
+Restart it too after any change to `.env`.
 
 To start again with clean data: stop the backend, delete the `.devdb` folder, start it again.
 
-## Show
+## Show: the care team (staff app, doctor)
 
 1. **What was wrong before (30 s).** One chatbot, and it could change records by itself.
    The AI did not really use MCP. Receptionists could reach clinical data.
@@ -54,13 +70,41 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
     - "Start amoxicillin for Sara": blocked, because Sara is allergic to penicillin.
     - "What is waiting for my approval?": cards appear. You press Approve, not the AI.
 
-12. **Emergency stop (45 s).** Press **Stop AI** at the top. Try a Care Team review: refused.
-    The ward still raises alerts. Press "Start again".
+## Show: the patient's side
 
-13. **Receptionist (90 s).** Sign out, sign in as **Receptionist**. No clinical pages.
-    Approve a booking: it makes an invoice. Open **Billing** and press **Pay**.
+12. **Patient app sign-in (45 s).** In the patient app type `9876500101` (Meera Nair) and press
+    "Send me a code". In demo mode the code is shown on screen; tap it, then sign in.
+    Say: *no password, a 6-digit code that lasts 5 minutes and allows 5 tries.*
+
+13. **Who used my record (60 s).** **Home** counts staff views, AI reviews and AI proposals.
+    **Privacy** lists each one in plain words: the doctor who opened her record a minute ago,
+    the care team review, the ibuprofen proposal and who approved it. Staff show by name and role, never by e-mail.
+
+14. **Turn AI off (60 s).** In **Privacy**, switch AI access off. In the staff app chat type
+    "Start a review for Meera": refused, because Meera said no. Her feed shows that she changed it.
+    Switch it back on.
+
+15. **Ask for a visit (60 s).** **Visits**: pick a free time and send the request.
+    It is only a request: nothing is booked yet.
+
+## Show: reception
+
+16. **Receptionist (90 s).** Sign out of the staff app, sign in as **Receptionist**. No clinical pages.
+    **Approvals**: Meera's visit request is waiting. Approve it: the visit is booked
+    and an invoice is made. In the patient app, **Visits** now shows the visit and the bill.
+    Open **Billing** and press **Pay**.
     - With Razorpay test keys: Razorpay's own window opens. Choose Netbanking, any bank, then "Success".
     - Without keys: a window marked SIMULATED opens.
+
+## Show: the phone line
+
+17. **Phone line (2 min).** For patients without a smartphone. Either call your Twilio number,
+    or open **Phone line** in the staff app and use the simulator (it needs no Twilio).
+    - Enter `9876500101`, then the date of birth `02031959`. The line greets Meera.
+    - Press **1**: her next visit (the one just booked).
+    - Press **4**: who used her record recently, read aloud.
+    - Press **2**, then **1**: she asks for a visit. It waits on **Approvals**, like the app's request.
+    In the patient app, **Privacy** shows the call. Say: *the same rules, over any phone.*
 
 ## Questions you may get
 
@@ -74,6 +118,13 @@ To start again with clean data: stop the backend, delete the `.devdb` folder, st
 - **Is the payment real?** No. Only Razorpay *test* keys are accepted. Live keys are refused.
 - **Can someone fake a payment?** The amount comes from our database. The server checks Razorpay's
   signature and then asks Razorpay itself. No patient data is sent to Razorpay.
+- **Can a patient see other patients, or staff screens?** No. A patient's sign-in works only on the
+  patient app's own endpoints, and only for that patient. The Attack Lab tries both.
+- **Can someone call pretending to be the patient?** They need her phone number and date of birth.
+  Three wrong answers end the call; two failed calls in an hour pause phone sign-in for an hour,
+  and the patient sees a warning in her app. A date of birth is not a strong secret, so the phone line
+  can only read and ask; every change still needs a person to approve it.
+- **Can someone fake a call from Twilio?** No. Every request must carry Twilio's signature, made with our auth token.
 - **Why MCP?** Any MCP client can use these servers: `python -m backend.mcp.server safety`.
 - **39 of 39, is that not too good?** We wrote the cases. It shows the code does what we meant,
   not how it would do in a real hospital.
