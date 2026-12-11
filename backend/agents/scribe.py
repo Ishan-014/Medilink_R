@@ -6,6 +6,7 @@ the conversation it came from. A line that its source does not support is
 removed. The doctor edits the draft, and it is saved only after approval.
 """
 
+import os
 import re
 from typing import Any
 
@@ -106,6 +107,22 @@ def medicines_to_start(note: dict) -> list[str]:
         if re.search(r"\b(start|take|prescribe|begin|give)\b", text) and not re.search(NOT_START, text):
             found += [d for d in find_drugs(text) if d not in found]
     return found
+
+
+AUDIO_TYPES = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/mpeg": "mp3",
+               "audio/wav": "wav", "audio/x-wav": "wav"}
+HEARING = "A doctor and a patient talk in a hospital in India. Medicine names and numbers are spoken."
+
+
+def transcribe(audio: bytes, content_type: str) -> str:
+    """Speech to text with the AI provider's transcription model, so it works in any browser."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    if kind not in AUDIO_TYPES:
+        raise ValueError("That kind of recording cannot be read.")
+    reply = ai.client().audio.transcriptions.create(
+        model=os.getenv("AI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe"),
+        file=(f"consultation.{AUDIO_TYPES[kind]}", audio, kind), prompt=HEARING)
+    return (reply.text or "").strip()
 
 
 def draft(patient_id: str, transcript: str, role: str) -> dict:

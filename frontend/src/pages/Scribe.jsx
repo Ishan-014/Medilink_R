@@ -5,13 +5,21 @@ import { AlertTriangle, CheckCircle2, FileText, Loader2, Mic, MicOff, Send, Spar
 import AppShell from "../components/AppShell";
 import ProposalCard from "../components/ProposalCard";
 import StatusBadge from "../components/StatusBadge";
-import { get, post } from "../lib/api";
+import { get, post, upload } from "../lib/api";
 
 const SECTIONS = [
   ["subjective", "Subjective", "What the patient says"], ["objective", "Objective", "What was measured"],
   ["assessment", "Assessment", "What the doctor thinks"], ["plan", "Plan", "What happens next"],
 ];
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const CAN_RECORD = typeof window.MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
+const MAX_RECORDING_MS = 15 * 60 * 1000;
+const BROWSER_ERRORS = {
+  network: "The browser's speech service could not be reached. Use Chrome or Edge, or add an AI key so the server does it.",
+  "not-allowed": "The browser did not allow the microphone. Allow it next to the address bar and try again.",
+  "no-speech": "No speech was heard.",
+  "audio-capture": "No microphone was found.",
+};
 
 function Scribe() {
   const navigate = useNavigate();
@@ -27,7 +35,10 @@ function Scribe() {
   const [busy, setBusy] = useState("");
   const [listening, setListening] = useState(false);
   const [error, setError] = useState("");
+  const [serverSpeech, setServerSpeech] = useState(false);
   const speech = useRef(null);
+  const recorder = useRef(null);
+  const leaving = useRef(false);
 
   useEffect(() => {
     if (localStorage.getItem("role") !== "doctor") {
@@ -35,7 +46,12 @@ function Scribe() {
       return undefined;
     }
     get("/doctor/patients").then((d) => setPatients(d.patients)).catch((e) => setError(e.message));
-    return () => speech.current?.abort();
+    get("/scribe/speech").then((d) => setServerSpeech(!!d.server)).catch(() => {});
+    return () => {
+      leaving.current = true;
+      speech.current?.abort();
+      if (recorder.current?.state === "recording") recorder.current.stop();
+    };
   }, []);
 
   const reset = () => {
@@ -51,12 +67,60 @@ function Scribe() {
     reset();
   };
 
-  // Speech to text by the browser itself (Chrome and Edge).
   const listen = () => {
     if (listening) {
       speech.current?.stop();
+      if (recorder.current?.state === "recording") recorder.current.stop();
       return;
     }
+    setError("");
+    if (serverSpeech && CAN_RECORD) record();
+    else browserListen();
+  };
+
+  // Speech to text on the server: the page records the sound and the backend's AI model writes it down.
+  // This works in any browser.
+  const record = async () => {
+    let input;
+    try {
+      input = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      setError(e.name === "NotAllowedError" ? BROWSER_ERRORS["not-allowed"] : BROWSER_ERRORS["audio-capture"]);
+      return;
+    }
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
+      .find((t) => MediaRecorder.isTypeSupported(t));
+    const r = new MediaRecorder(input, type ? { mimeType: type } : undefined);
+    const forPatient = patientId;
+    const parts = [];
+    const limit = setTimeout(() => r.state === "recording" && r.stop(), MAX_RECORDING_MS);
+    r.ondataavailable = (e) => e.data.size && parts.push(e.data);
+    r.onstop = async () => {
+      clearTimeout(limit);
+      input.getTracks().forEach((t) => t.stop());
+      setListening(false);
+      if (leaving.current) return;
+      const form = new FormData();
+      form.append("patient_id", forPatient);
+      form.append("audio", new Blob(parts, { type: (r.mimeType || type || "audio/webm").split(";")[0] }), "consultation");
+      setBusy("hear");
+      try {
+        const { text } = await upload("/scribe/transcribe", form);
+        if (text) setTranscript((t) => [t.trim(), text].filter(Boolean).join("\n"));
+        else setError(BROWSER_ERRORS["no-speech"]);
+      } catch (e) {
+        setError(e.message);
+      } finally {
+        setBusy("");
+      }
+    };
+    r.start();
+    recorder.current = r;
+    setListening(true);
+  };
+
+  // Speech to text by the browser itself (Chrome and Edge), when the backend has no AI key.
+  const browserListen = () => {
     const s = new Speech();
     s.continuous = true;
     s.lang = "en-IN";
@@ -64,7 +128,7 @@ function Scribe() {
       const text = Array.from(event.results).slice(event.resultIndex).filter((r) => r.isFinal).map((r) => r[0].transcript.trim());
       if (text.length) setTranscript((t) => [t.trim(), ...text].filter(Boolean).join("\n"));
     };
-    s.onerror = (event) => setError(`The microphone did not work (${event.error}).`);
+    s.onerror = (event) => setError(BROWSER_ERRORS[event.error] || `The microphone did not work (${event.error}).`);
     s.onend = () => setListening(false);
     s.start();
     speech.current = s;
@@ -126,10 +190,13 @@ function Scribe() {
               {patients.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
             </select>
             <button className="secondary-button compact-button" onClick={sample}>Use the example</button>
-            {Speech && (
-              <button className="secondary-button compact-button" onClick={listen}
-                title="Your browser turns speech into text. Some browsers send the sound to their maker to do this.">
-                {listening ? <MicOff size={15} /> : <Mic size={15} />} {listening ? "Stop" : "Speak"}
+            {((serverSpeech && CAN_RECORD) || Speech) && (
+              <button className="secondary-button compact-button" onClick={listen} disabled={busy === "hear"}
+                title={serverSpeech && CAN_RECORD
+                  ? "Records the conversation. When you press Stop, the AI model writes it down."
+                  : "Your browser turns speech into text. Some browsers send the sound to their maker to do this."}>
+                {busy === "hear" ? <Loader2 size={15} className="spin" /> : listening ? <MicOff size={15} /> : <Mic size={15} />}
+                {" "}{busy === "hear" ? "Writing it down…" : listening ? "Stop" : "Speak"}
               </button>
             )}
           </div>

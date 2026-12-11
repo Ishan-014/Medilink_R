@@ -29,6 +29,16 @@ export async function post(path, body = {}) {
   return (await check(response)).json();
 }
 
+/** Sends a form with files (multipart). The browser sets the content type. */
+export async function upload(path, form) {
+  const response = await fetch(API + path, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${localStorage.getItem("access_token")}` },
+    body: form,
+  });
+  return (await check(response)).json();
+}
+
 /** Reads a stream of JSON lines and calls onLine for each one. */
 export async function stream(path, onLine, signal) {
   const response = await check(await fetch(API + path, { headers: headers(), signal }));

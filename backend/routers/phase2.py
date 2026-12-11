@@ -6,12 +6,12 @@ import threading
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from backend import consent, control
-from backend.agents import scribe, sentinel
+from backend.agents import ai, scribe, sentinel
 from backend.auth.session import doctor_only, get_current_user, receptionist_only
 from backend.db import audit, fetch_all, fetch_one
 from backend.mcp.gateway import GATEWAY
@@ -115,6 +115,37 @@ def scribe_draft(data: Draft, user=Depends(doctor_only)):
     patient_id = patient_or_404(data.patient_id)
     consent.require_ai(patient_id)
     return scribe.draft(patient_id, data.transcript, user["role"])
+
+
+MAX_AUDIO = 20 * 1024 * 1024     # about 20 minutes of speech; the provider takes up to 25 MB
+
+
+@router.get("/scribe/speech")
+def scribe_speech(user=Depends(doctor_only)):
+    """Whether the backend can turn speech into text. Without an AI key the browser's own recognition is used."""
+    return {"server": ai.available()}
+
+
+@router.post("/scribe/transcribe")
+async def scribe_transcribe(patient_id: str = Form(...), audio: UploadFile = File(...), user=Depends(doctor_only)):
+    control.require_running()
+    patient_id = patient_or_404(patient_id)
+    consent.require_ai(patient_id)
+    if not ai.available():
+        raise HTTPException(503, "Speech to text needs an AI key (AI_API_KEY).")
+    data = await audio.read(MAX_AUDIO + 1)
+    if len(data) > MAX_AUDIO:
+        raise HTTPException(413, "The recording is too long. Stop and start again for each part.")
+    if len(data) < 1000:
+        raise HTTPException(400, "Nothing was recorded.")
+    try:
+        text = await run_in_threadpool(scribe.transcribe, data, audio.content_type or "")
+    except ValueError as exc:
+        raise HTTPException(415, str(exc)) from exc
+    except Exception as exc:                       # the provider failed; say so plainly
+        log.warning("Speech to text failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Speech to text did not work. Please try again, or type the conversation.") from exc
+    return {"text": text}
 
 
 @router.post("/scribe/submit")

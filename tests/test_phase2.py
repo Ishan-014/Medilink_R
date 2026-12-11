@@ -155,6 +155,51 @@ def test_a_submitted_note_waits_for_approval_and_the_bad_medicine_is_blocked(api
     assert fetch_one("SELECT count(*) AS n FROM clinical_notes WHERE note LIKE '%%Sore throat%%'")["n"] == 1
 
 
+def _record(api, headers, patient="PAT-103", kind="audio/webm", size=4000):
+    return api.post("/scribe/transcribe", headers=headers, data={"patient_id": patient},
+                    files={"audio": ("consultation", b"\x1a" * size, kind)})
+
+
+def test_the_server_writes_down_speech_for_doctors_only(api, login, monkeypatch):
+    heard = []
+    monkeypatch.setattr(scribe, "transcribe", lambda audio, kind: heard.append((len(audio), kind)) or "Doctor: How are you?")
+    doctor = login("doctor")
+    assert api.get("/scribe/speech", headers=doctor).json() == {"server": False}       # no AI key in tests
+    assert _record(api, doctor).status_code == 503
+    monkeypatch.setenv("AI_API_KEY", "sk-test")
+    assert api.get("/scribe/speech", headers=doctor).json() == {"server": True}
+    r = _record(api, doctor, kind="audio/webm;codecs=opus")
+    assert r.status_code == 200 and r.json() == {"text": "Doctor: How are you?"} and heard == [(4000, "audio/webm;codecs=opus")]
+    assert _record(api, login("receptionist")).status_code == 403
+    assert _record(api, doctor, patient="PAT-999").status_code == 404
+    assert _record(api, doctor, size=10).status_code == 400
+    assert len(heard) == 1
+
+
+def test_speech_is_not_sent_when_the_patient_said_no_to_ai(api, login, monkeypatch):
+    monkeypatch.setenv("AI_API_KEY", "sk-test")
+    monkeypatch.setattr(scribe, "transcribe", lambda audio, kind: pytest.fail("the sound must not be sent"))
+    from backend import consent
+    consent.set_ai_access("PAT-103", False)
+    assert _record(api, login("doctor")).status_code == 403
+
+
+def test_only_sound_files_are_sent_on(api, login, monkeypatch):
+    monkeypatch.setenv("AI_API_KEY", "sk-test")
+    with pytest.raises(ValueError):
+        scribe.transcribe(b"x" * 4000, "text/html")
+    assert _record(api, login("doctor"), kind="text/html").status_code == 415
+
+
+def test_a_failing_speech_service_is_reported_plainly(api, login, monkeypatch):
+    monkeypatch.setenv("AI_API_KEY", "sk-test")
+    def broken(audio, kind):
+        raise RuntimeError("provider down")
+    monkeypatch.setattr(scribe, "transcribe", broken)
+    r = _record(api, login("doctor"))
+    assert r.status_code == 502 and "did not work" in r.json()["detail"]
+
+
 # ------------------------------------------------------------ documents
 
 PAGES = ["The patient was admitted on Monday. He had chest pain.", "The ejection fraction was 45 percent. No clot was seen."]
