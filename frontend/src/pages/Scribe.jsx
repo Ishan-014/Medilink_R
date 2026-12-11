@@ -47,6 +47,7 @@ function Scribe() {
     }
     get("/doctor/patients").then((d) => setPatients(d.patients)).catch((e) => setError(e.message));
     get("/scribe/speech").then((d) => setServerSpeech(!!d.server)).catch(() => {});
+    leaving.current = false;              // React may mount the page twice; only a real leave keeps it true
     return () => {
       leaving.current = true;
       speech.current?.abort();
