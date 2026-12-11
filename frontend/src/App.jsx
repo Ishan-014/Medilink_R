@@ -20,6 +20,7 @@ import Handover from "./pages/Handover";
 import Results from "./pages/Results";
 import Billing from "./pages/Billing";
 import AttackLab from "./pages/AttackLab";
+import PhoneLine from "./pages/PhoneLine";
 
 
 function App() {
@@ -73,6 +74,7 @@ function App() {
         <Route path="/results" element={<Results />} />
         <Route path="/attack-lab" element={<AttackLab />} />
         <Route path="/billing" element={<Billing />} />
+        <Route path="/phone-line" element={<PhoneLine />} />
 
 
         <Route

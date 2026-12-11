@@ -99,7 +99,7 @@ def columns(table: str) -> set[str]:
 
 def create_tables() -> None:
     with connect() as conn, conn.cursor() as cursor:
-        for name in ("schema.sql", "phase2.sql", "phase3.sql"):
+        for name in ("schema.sql", "phase2.sql", "phase3.sql", "phase4.sql"):
             cursor.execute((ROOT / "db" / name).read_text(encoding="utf-8"))
 
 

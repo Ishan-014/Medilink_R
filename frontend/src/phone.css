@@ -1,0 +1,48 @@
+/* Phone line (IVR) page */
+.phone-layout { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 18px; align-items: start; }
+.phone-layout > .data-card { padding: 20px; min-width: 0; }
+@media (max-width: 980px) { .phone-layout { grid-template-columns: 1fr; } }
+
+.phone-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.phone-head h2 { margin: 0; font-size: 18px; }
+.status-badge.warning { background: #fff3d6; color: #8a5a00; }
+
+.phone-caller { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+.phone-caller label { font-size: 13px; color: var(--muted); }
+.phone-caller input {
+  border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 15px; min-width: 0;
+}
+.danger-button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 12px; padding: 10px 16px;
+  background: var(--danger); color: #fff; font-weight: 700; cursor: pointer;
+}
+.muted.small { font-size: 12px; margin: 8px 0 12px; }
+
+.phone-log {
+  height: 300px; overflow-y: auto; background: var(--background); border: 1px solid var(--border); border-radius: 14px;
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.phone-line { max-width: 88%; padding: 8px 12px; border-radius: 14px; font-size: 14px; line-height: 1.4; }
+.phone-line.line { background: #fff; border: 1px solid var(--border); align-self: flex-start; }
+.phone-line.caller { background: var(--teal); color: #fff; align-self: flex-end; }
+.phone-line.note { align-self: center; color: var(--muted); font-size: 12px; font-style: italic; padding: 2px; }
+
+.phone-typed { text-align: center; font-size: 22px; letter-spacing: 2px; margin: 12px 0 8px; min-height: 30px; }
+.phone-typed em { font-size: 12px; letter-spacing: 0; color: var(--muted); font-style: normal; }
+
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 10px; }
+.keypad button {
+  border: 1px solid var(--border); background: #fff; border-radius: 14px; padding: 14px 0; font-size: 22px; font-weight: 700;
+  color: var(--text); cursor: pointer;
+}
+.keypad button:hover:not(:disabled) { background: var(--teal-light); border-color: var(--teal); }
+.keypad button:disabled { opacity: 0.45; cursor: default; }
+.secondary-button.wide { width: 100%; justify-content: center; }
+
+.setup-steps { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 10px; }
+.setup-steps li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; font-size: 14px; line-height: 1.5; }
+.setup-steps li svg { margin-top: 3px; color: var(--muted); }
+.setup-steps li.done svg { color: var(--teal); }
+.setup-steps code, .phone-card code { background: var(--lavender); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; }
+.data-card h3 { font-size: 15px; margin: 18px 0 8px; }
+.plain-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--text); }

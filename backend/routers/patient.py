@@ -7,20 +7,19 @@ so a patient can only ever reach their own record.
 
 import logging
 import os
-import re
 from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from backend import consent, control
-from backend.agents import approvals
+from backend import consent
 from backend.auth import patient_codes
 from backend.auth.credentials import JWT_ALGORITHM, JWT_SECRET
 from backend.auth.session import patient_only
 from backend.db import audit, fetch_all, fetch_one
-from backend.services import access_service, billing_service, scheduling_service
+from backend.services import access_service, billing_service, patient_requests, scheduling_service
+from backend.services.patient_requests import RequestRefused, find_by_contact
 from backend.services.patient_service import list_clinical_notes
 from backend.services.safety_service import lab_results, split_list
 
@@ -29,7 +28,6 @@ log = logging.getLogger(__name__)
 
 RESEND_SECONDS = 30
 SESSION_HOURS = 24
-MAX_OPEN_REQUESTS = 3
 
 # What each test measures, in plain words. Shown next to the patient's own numbers.
 LAB_WORDS = {
@@ -58,17 +56,6 @@ class CodeCheck(CodeRequest):
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
-def _find(phone_or_email: str) -> dict | None:
-    text = phone_or_email.strip()
-    if "@" in text:
-        return fetch_one("SELECT id, name, phone, email FROM patients WHERE lower(email) = lower(%s)", (text,))
-    digits = re.sub(r"\D", "", text)[-10:]
-    if len(digits) < 10:
-        return None
-    return fetch_one("SELECT id, name, phone, email FROM patients "
-                     "WHERE right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = %s", (digits,))
-
-
 def _masked(p: dict, phone_or_email: str) -> str:
     if "@" in phone_or_email:
         name, _, domain = (p["email"] or "").partition("@")
@@ -80,7 +67,7 @@ def _masked(p: dict, phone_or_email: str) -> str:
 def login_start(data: CodeRequest):
     """Sends a 6-digit code. There is no SMS service here: the code is written to the server log,
     and in demo mode it is also returned, so the demo can be run on one screen."""
-    p = _find(data.phone_or_email)
+    p = find_by_contact(data.phone_or_email)
     if not p:
         if demo():
             raise HTTPException(404, "No patient has that phone number or e-mail.")
@@ -96,7 +83,7 @@ def login_start(data: CodeRequest):
 @router.post("/login/verify")
 def login_verify(data: CodeCheck):
     wrong = HTTPException(401, "That code is wrong or has expired. Ask for a new one.")
-    p = _find(data.phone_or_email)
+    p = find_by_contact(data.phone_or_email)
     if not p or not patient_codes.check(p["id"], data.code):
         raise wrong
     token = jwt.encode({"user_id": f"patient:{p['id']}", "email": p["email"] or "", "role": "patient",
@@ -169,27 +156,10 @@ def slots(department: str | None = None, me=Depends(patient_only)):
 
 @router.post("/appointments")
 def request_visit(data: VisitRequest, me=Depends(patient_only)):
-    """A request, not a booking: it waits on the staff Approvals screen like any proposal,
-    and the same safety gate checks the slot again when reception approves it."""
-    patient_id = me["patient_id"]
-    slot = scheduling_service.get_slot(data.slot_id)
-    if not slot or slot["patient_id"] is not None or not slot["in_future"]:
-        raise HTTPException(409, "That slot is no longer free.")
-    waiting = fetch_one("SELECT count(*) AS n FROM proposals WHERE patient_id = %s AND proposed_by = %s AND status = 'pending'",
-                        (patient_id, me["actor"]))["n"]
-    if waiting >= MAX_OPEN_REQUESTS:
-        raise HTTPException(409, f"You already have {waiting} requests waiting. Please wait for reception to answer.")
-    reason = " ".join(data.reason.split()) or "Asked for in the patient app"
     try:
-        row = approvals.propose({
-            "server": "scheduling", "tool": "book_appointment",
-            "arguments": {"patient_id": patient_id, "slot_id": slot["slot_id"], "reason": reason},
-            "title": f"Visit on {slot['when_local']} with {slot['doctor']}",
-            "reason": "The patient asked for this visit in the MediLink app.", "evidence": [],
-        }, me["actor"])
-    except control.Stopped:
-        raise HTTPException(409, "New requests are paused by the hospital right now. Please call reception.")
-    return {"id": row["id"], "status": row["status"], "title": row["title"]}
+        return patient_requests.request_visit(me["patient_id"], data.slot_id, data.reason, "the MediLink app")
+    except RequestRefused as exc:
+        raise HTTPException(409, str(exc))
 
 
 # ------------------------------------------------------------ bills

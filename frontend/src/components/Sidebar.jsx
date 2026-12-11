@@ -12,6 +12,7 @@ import {
     ReceiptText,
     Swords,
     Plug,
+    PhoneCall,
     LogOut,
     Sparkles
   } from "lucide-react";
@@ -201,6 +202,14 @@ import {
           )}
   
   
+          <button
+            className={`sidebar-link ${location.pathname === "/phone-line" ? "active" : ""}`}
+            onClick={() => navigate("/phone-line")}
+          >
+            <PhoneCall size={18} />
+            <span>Phone line</span>
+          </button>
+
           <button
             className={`sidebar-link ${appointmentsActive ? "active" : ""}`}
             onClick={() => navigate(`${base}#appointments`)}

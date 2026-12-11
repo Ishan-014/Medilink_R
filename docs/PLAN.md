@@ -78,3 +78,15 @@ Idea: **the patient can see what happened to their record, and say no to AI.**
    the slot again.
 5. **Attack Lab** gains two attacks (a patient login on staff screens, guessing a sign-in code) and one honest action.
 
+## Phase 4: the phone line (done)
+
+Idea: **a basic phone gets the same rights as the app.**
+
+1. **IVR over Twilio.** One number, keypad only. The caller is matched by their number, or types it, and must type
+   their date of birth. Three wrong answers end the call and the patient is told in the app. Two failed calls in an
+   hour pause phone sign-in.
+2. **Same rules as the app.** Next visit, ask for a visit (approved by reception), bills, who used the record, AI
+   access on or off, medicines and allergies, and "press 0" for reception.
+3. **Twilio signature** on every request. No auth token, no phone line.
+4. **Simulator** in the staff app (demo mode), so the call can be shown without Twilio or a phone.
+

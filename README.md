@@ -49,6 +49,8 @@ Agents investigate, fixed rules check them, and a person decides. See [docs/PLAN
 - **Works without an AI key**: a fixed planner runs instead, and the screen says so.
 - **Patient app** (`mobile/`, React Native + Expo): patients see who opened their record and what the AI did with it,
   can turn AI access off, read their own record in plain words, and ask for a visit. See [Patient app](#patient-app).
+- **Phone line (IVR, Twilio)** for patients with a basic phone: the keypad gives the same things as the app.
+  A simulator in the staff app works without Twilio. See [Phone line](#phone-line-ivr).
 
 ## Architecture
 
@@ -130,6 +132,57 @@ backend with `--lan`. Demo patients: 9876500101 (Meera Nair), 9876500102 (Rohan 
 
 ---
 
+## Phone line (IVR)
+
+For patients without a smartphone. They call one Twilio number and use the keypad:
+
+| Key | What happens |
+|---|---|
+| 1 | Hear the next visit, and how many requests wait for reception |
+| 2 | Hear 3 free times and press 1 to 3 to ask for one (reception approves it, as with the app) |
+| 3 | Hear unpaid bills |
+| 4 | Hear the last 3 times someone, or an AI agent, used the record |
+| 5 | Allow or stop AI access to the record |
+| 6 | Hear medicines and allergies |
+| 0 | Be put through to reception (only if `IVR_RECEPTION_NUMBER` is set) |
+| 9 | Hear the menu again |
+
+**Who is calling?** The caller's number is matched to a patient; otherwise they type the number the hospital has.
+Then they type their date of birth (DDMMYYYY). Three wrong answers end the call and the patient sees "Someone called
+the phone line and could not confirm your date of birth" in their app. Two such calls in an hour pause phone sign-in
+for that patient for an hour. The line never says whether a typed number belongs to a patient.
+
+**Security.** Every request to `POST /ivr/voice` must carry Twilio's `X-Twilio-Signature`, made with your auth token.
+Without `TWILIO_AUTH_TOKEN` the line is off.
+
+### Try it without Twilio
+
+Run the backend with `--demo`, sign in to the staff app, and open **Phone line**. Press **Call**, then use the keypad.
+Meera Nair calls from 9876500101 and was born on 02 03 1959 (press `02031959`). The page can read the answers aloud.
+
+### Connect Twilio
+
+1. In the [Twilio console](https://console.twilio.com), copy the Account SID and Auth Token, and buy or pick a
+   number with voice.
+2. Make the backend reachable over https, for example `ngrok http 8000`.
+3. Fill in `.env` and restart the backend:
+
+   ```env
+   TWILIO_ACCOUNT_SID=AC...
+   TWILIO_AUTH_TOKEN=...
+   TWILIO_PHONE_NUMBER=+1...
+   TWILIO_PUBLIC_URL=https://your-tunnel.ngrok-free.app
+   IVR_RECEPTION_NUMBER=+91...        # optional, for "press 0"
+   ```
+
+4. In the Twilio console, open the number. Under **Voice**, set "A call comes in" to **Webhook**,
+   `https://your-tunnel.ngrok-free.app/ivr/voice`, **HTTP POST**.
+5. Call the number. The staff app's **Phone line** page shows which steps are done.
+
+A Twilio trial account can only call and be called by verified numbers, and plays a short trial message first.
+
+---
+
 ## Tech stack
 
 ### Frontend
@@ -165,7 +218,7 @@ backend/
   routers/    API for reviews, approvals, audit, MCP, ward, scribe and billing
   auth/       three-step login
   main.py     the app
-db/           schema.sql, phase2.sql, phase3.sql
+db/           schema.sql, phase2.sql, phase3.sql, phase4.sql
 frontend/src/ pages, components, lib/api.js
 mobile/       patient app (Expo): App.js, src/screens, src/api.js
 scripts/      init_db.py, dev.py, provision_staff.py
@@ -339,6 +392,10 @@ http://localhost:5173
 - `GET /patient/me`, `GET /patient/health`, `GET /patient/bills`
 - `GET /patient/appointments`, `GET /patient/slots`, `POST /patient/appointments`
 - `GET /patient/activity`, `GET /patient/privacy`, `PUT /patient/privacy`
+
+### Phone line
+- `POST /ivr/voice` (called by Twilio, checked by its signature)
+- `GET /ivr/setup`, `POST /ivr/simulate` (staff; the simulator needs `--demo`)
 
 ### Billing (receptionist)
 - `GET /billing`, `POST /billing/invoices`, `POST /billing/invoices/{id}/pay`, `POST /billing/verify`

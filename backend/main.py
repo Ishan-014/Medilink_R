@@ -36,6 +36,7 @@ from backend.routers.care import interrupt_old_runs, router as care_router
 from backend.agents import sentinel
 from backend.routers.phase2 import router as phase2_router
 from backend.routers.patient import router as patient_router
+from backend.routers.ivr import router as ivr_router
 from backend.services import access_service, document_service
 from backend.services.patient_service import administrative_view
 
@@ -64,6 +65,7 @@ app.include_router(auth_router)
 app.include_router(care_router)
 app.include_router(phase2_router)
 app.include_router(patient_router)      # the patient app (mobile/)
+app.include_router(ivr_router)          # the phone line (Twilio)
 
 
 @app.exception_handler(Stopped)

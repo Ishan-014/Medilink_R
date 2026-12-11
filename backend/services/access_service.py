@@ -77,6 +77,10 @@ def _sentence(row: dict, who: str, kind: str) -> tuple[str, str]:
         "consent.ai_on": ("You allowed AI agents to read your record", ""),
         "consent.ai_off": ("You turned off AI access to your record", "AI reviews, AI chat and the Scribe will refuse."),
         "patient.signed_in": ("You signed in to the MediLink app", ""),
+        "patient.phone_call": ("You called the MediLink phone line",
+                               "A test call from the staff app." if d.get("simulated") else "Confirmed with your date of birth."),
+        "phone.failed": ("Someone called the phone line and could not confirm your date of birth",
+                         "If this was not you, please tell the reception desk."),
     }
     return texts.get(action, (f"{who}: {action}", title))
 
